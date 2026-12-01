@@ -132,7 +132,7 @@ async def provision(uid):
     """Создать клиента Xray на нодах для пользователя. UUID = его личный uuid."""
     u = get_user(uid)
     uuid_ = u["uuid"]
-    if u.get("provisioned") and xray_admin.client_exists(uuid_):
+    if u.get("provisioned") and await xray_admin.ensure_client(uuid_):
         return True
     ok = await xray_admin.add_client(uuid_)
     if ok:

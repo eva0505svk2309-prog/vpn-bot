@@ -91,6 +91,9 @@ async def add_client(uuid_, hosts=None):
 
 async def del_client(uuid_):
     m = _load_map()
+    if uuid_ not in m:
+        await recover_map()
+        m = _load_map()
     hosts = (m.get(uuid_) or {}).get("hosts") or SSH_HOSTS
     ok = False
     for h in hosts:
@@ -106,6 +109,34 @@ async def del_client(uuid_):
 
 
 def client_exists(uuid_):
+    return uuid_ in _load_map()
+
+
+async def recover_map():
+    """Восстановить карту клиентов из конфигов нод (после перезапуска контейнера)."""
+    out = {}
+    cmd = ("python3 -c \"import json;d=json.load(open('/etc/xray/config.json'));"
+           "print(' '.join(sorted({c['id'] for i in d['inbounds'] "
+           "if i.get('protocol')=='vless' for c in i['settings']['clients']})))\"")
+    for h in SSH_HOSTS:
+        try:
+            so, se = await _run(h, cmd)
+            for u in so.split():
+                out.setdefault(u, {"hosts": [], "ts": 0})["hosts"].append(h)
+        except Exception as e:
+            log.warning("map recovery on %s failed: %s", h, e)
+    if out:
+        m = _load_map()
+        m.update(out)
+        _save_map(m)
+    return out
+
+
+async def ensure_client(uuid_):
+    """Клиент точно есть на нодах? Если нет данных — восстановить карту с нод."""
+    if uuid_ in _load_map():
+        return True
+    await recover_map()
     return uuid_ in _load_map()
 
 
