@@ -198,6 +198,7 @@ def kb_plans(uid=None):
     rows.append([InlineKeyboardButton(text="🎁 Попробовать бесплатно", callback_data="trial")])
     rows.append([InlineKeyboardButton(text="📖 Как подключить (без Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
                  InlineKeyboardButton(text="⚡ Скорость серверов", callback_data="speed")])
+    rows.append([InlineKeyboardButton(text="📄 Оферта и правила", url=f"https://{SUB_HOST}/terms")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 # ---------------- Роутер ----------------
@@ -559,6 +560,74 @@ async def open_client(request):
         "sub_url": url,
     })
 
+
+TERMS_HTML = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Оферта и правила — Защищённый доступ</title>
+<style>
+:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:760px;margin:0 auto;padding:28px 20px 72px}
+h1{font-size:26px;margin:0 0 4px}
+h2{font-size:19px;margin:26px 0 8px}
+.lead{color:var(--mut);margin:0 0 22px}
+.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:18px 20px;margin:0 0 14px}
+.card p{margin:0 0 10px;color:#c6cad1}
+.card ul{margin:6px 0;padding-left:20px;color:#c6cad1}
+.card li{margin:5px 0}
+small{color:var(--mut)}
+a{color:var(--acc)}
+.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:13px;border-radius:11px;margin:0 0 12px;font-weight:600}
+</style></head><body><div class="wrap">
+<h1>Оферта и правила использования</h1>
+<p class="lead">Сервис «Защищённый доступ» · Telegram-бот @zashishchenny_dostup_bot</p>
+
+<div class="card"><h2>1. Предмет</h2>
+<p>Исполнитель предоставляет доступ к сервису удалённого доступа (VPN) через сеть, а Заказчик оплачивает подписку. Услуга оказывается в виде технической возможности шифрованного подключения к серверам Исполнителя.</p></div>
+
+<div class="card"><h2>2. Стоимость и оплата</h2>
+<p>Оплата производится внутренней валютой Telegram (Stars) за период подписки. Оплата перечисляется на счёт Исполнителя в режиме НПД (налог на профессиональный доход). Стоимость указана в боте. Автоматическое продление не производится: подписка продлевается только по новой оплате.</p></div>
+
+<div class="card"><h2>3. Что даёт подписка</h2>
+<ul>
+<li>Персональный доступ к серверам Исполнителя на срок оплаченной подписки.</li>
+<li>Один активный клиент (одно устройство или профиль) на период подписки.</li>
+<li>Бесплатный пробный период (триал) — один раз, срок и объём указаны в боте.</li>
+</ul></div>
+
+<div class="card"><h2>4. Обязанности Заказчика</h2>
+<ul>
+<li>Не использовать сервис для противоправных действий и для распространения запрещённого контента.</li>
+<li>Не передавать учётные данные и ссылки-подписки третьим лицам.</li>
+<li>Не предпринимать действий по деанонимизации, сканированию и нагрузке на серверы сверх обычного использования.</li>
+<li>Обеспечить собственную безопасность устройства и не публиковать персональные данные при обращении в поддержку.</li>
+</ul></div>
+
+<div class="card"><h2>5. Возврат</h2>
+<p>Если подключение технически невозможно по причинам на стороне Исполнителя, Заказчик вправе запросить возврат неиспользованного периода пропорционально. Обращения принимаются в боте в разделе поддержки в течение 24 часов с момента обнаружения неисправности. Возвраты Stars оформляются через Telegram Fragment.</p></div>
+
+<div class="card"><h2>6. Ограничение ответственности</h2>
+<p>Исполнитель не гарантирует бесперебойной работы сервиса, включая перебои у хостинг-провайдера, изменения сетевой инфраструктуры и ограничения на стороне Заказчика. Исполнитель не отвечает за убытки, возникшие из-за использования или невозможности использования сервиса.</p></div>
+
+<div class="card"><h2>7. Данные</h2>
+<p>Бот хранит: Telegram ID, идентификатор подключения, дату начала и окончания подписки, суммы оплат, реферальный код. Эти данные не передаются третьим лицам, кроме случаев, предусмотренных законом, и не используются для рассылок. Подписку можно удалить командой в поддержке.</p></div>
+
+<div class="card"><h2>8. Изменение условий</h2>
+<p>Исполнитель вправе изменить условия. Новая редакция публикуется по этой ссылке и действует с момента публикации. Продолжая пользоваться сервисом, Заказчик подтверждает согласие с новой редакцией.</p></div>
+
+<div class="card"><h2>9. Разрешение споров</h2>
+<p>Споры решаются в досудебном порядке в переписке с Исполнителем. Применяется право Российской Федерации.</p></div>
+
+<a class="btn" href="https://t.me/zashishchenny_dostup_bot">К боту</a>
+<small>Редакция от 1 декабря 2026 г. Исполнитель: самозанятый, НПД, чек выдаётся по запросу.</small>
+</div></body></html>"""
+
+
+async def terms_page(request):
+    return web.Response(text=TERMS_HTML, content_type="text/html")
+
 def admin_ok(request):
     """Доступ только для админа: заголовок X-Admin-Token или uid в query."""
     tok = os.getenv("ADMIN_TOKEN", "")
@@ -601,6 +670,8 @@ def build_app():
     app.router.add_get("/open-client", open_client)
     app.router.add_get("/api/speed", speed_api)
     app.router.add_get("/api/nodes", nodes_api)
+    app.router.add_get("/terms", terms_page)
+    app.router.add_get("/offer", terms_page)
     app.router.add_get("/api/provision", provision_api)
     app.router.add_get("/api/clients", clients_api)
     return app
