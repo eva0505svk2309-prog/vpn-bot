@@ -76,6 +76,11 @@ def set_user(uid, **kw):
     with db() as c:
         c.execute("UPDATE users SET " + ",".join(f"{k}=?" for k in kw) + " WHERE uid=?",
                   (*kw.values(), uid))
+        if c.total_changes == 0:
+            c.execute("INSERT OR IGNORE INTO users(uid,uuid,created) VALUES(?,?,?)",
+                      (uid, str(uuid.uuid4()), int(time.time())))
+            c.execute("UPDATE users SET " + ",".join(f"{k}=?" for k in kw) + " WHERE uid=?",
+                      (*kw.values(), uid))
 
 # ---------------- Подписка ----------------
 def node_link(n, uuid_, tag):
@@ -656,6 +661,7 @@ async def restore_api(request):
         return web.json_response({"error": "uuid required"}, status=400)
     hours = int(request.query.get("trial_hours", "0"))
     now = int(time.time())
+    get_user(uid)  # гарантируем, что строка есть — иначе UPDATE ничего не меняет
     kw = {"uuid": uuid_}
     if hours > 0:
         kw["trial_until"] = now + hours * 3600
