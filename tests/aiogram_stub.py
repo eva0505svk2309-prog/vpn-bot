@@ -23,6 +23,8 @@ class _Bot:
     def __init__(self, *a, **k): pass
     async def send_invoice(self, *a, **k): return None
     async def send_message(self, *a, **k): return None
+    async def set_chat_menu_button(self, *a, **k): return None
+    async def set_my_commands(self, *a, **k): return None
 
 
 class _Dispatcher:
@@ -59,6 +61,10 @@ class _LabeledPrice:
     def __init__(self, **k): self.kw = k
 
 
+class _WebAppInfo:
+    def __init__(self, **k): self.kw = k
+
+
 class _Command:
     def __init__(self, *a, **k): pass
 
@@ -69,7 +75,8 @@ class _CommandObject:
 
 _mod("aiogram")
 _mod("aiogram.types", InlineKeyboardMarkup=_InlineKeyboardMarkup,
-     InlineKeyboardButton=_InlineKeyboardButton, LabeledPrice=_LabeledPrice)
+     InlineKeyboardButton=_InlineKeyboardButton, LabeledPrice=_LabeledPrice,
+     WebAppInfo=_WebAppInfo)
 _mod("aiogram.enums", ParseMode=types.SimpleNamespace(HTML="HTML"))
 _mod("aiogram.filters", Command=_Command, CommandObject=_CommandObject)
 _mod("aiogram", Bot=_Bot, Dispatcher=_Dispatcher, Router=_Router, F=_Filter())

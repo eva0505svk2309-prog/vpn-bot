@@ -13,7 +13,7 @@ import os, json, time, base64, uuid, sqlite3, logging, asyncio, html
 import traceback
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import Command, CommandObject
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice, WebAppInfo
 from aiogram.enums import ParseMode
 from aiohttp import web
 import aiohttp as aiohttp_session
@@ -412,6 +412,16 @@ async def cmd_faq(message):
         "<b>Возврат</b>\n"
         "В течение 7 дней с первой оплаты возвращаем Stars полностью.",
         parse_mode=ParseMode.HTML)
+
+@router.message(Command("app"))
+async def cmd_app(message, bot: Bot):
+    """Открыть Mini App с тарифами."""
+    await message.answer(
+        "Тарифы и оплата — в приложении:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="💳 Тарифы", web_app=WebAppInfo(url=f"https://{SUB_HOST}/app"))],
+        ]))
+
 
 @router.message(Command("ref"))
 async def cmd_ref(message):
@@ -849,7 +859,7 @@ async def nodes_api(request):
     if now - _nodes_cache["ts"] < 60 and _nodes_cache["rows"]:
         return web.json_response({"nodes": _nodes_cache["rows"], "cached": True})
     try:
-        rows = await asyncio.wait_for(xray_admin.nodes_ready(), timeout=25)
+        rows = await asyncio.wait_for(xray_admin.nodes_ready(), timeout=12)
         _nodes_cache.update({"ts": now, "rows": rows})
         return web.json_response({"nodes": rows})
     except Exception as e:
@@ -938,19 +948,25 @@ WATCH_INTERVAL = int(os.getenv("WATCH_INTERVAL", "300"))
 WATCH_STATE = {"last_ok": 0, "last_error": "", "fails": 0, "checks": 0}
 
 
+_session = None
+
+
+def _get_session():
+    global _session
+    if _session is None or _session.closed:
+        _session = aiohttp_session.ClientSession()
+    return _session
+
+
 async def _watch_once():
     """Проверить, что сайт и ключевые эндпоинты отвечают."""
     host = WATCH_HOST or os.getenv("RAILWAY_PUBLIC_DOMAIN", "")
-    if not host:
-        # запасной вариант: стягиваем собственный health через локальный порт
-        url = f"http://127.0.0.1:{os.getenv('PORT', '8080')}/health"
-    else:
-        url = f"https://{host}/health"
+    url = f"https://{host}/health" if host else \
+          f"http://127.0.0.1:{os.getenv('PORT', '8080')}/health"
     try:
-        async with aiohttp_session.get(url, timeout=15) as r:
+        async with _get_session().get(url, timeout=aiohttp_session.ClientTimeout(total=15)) as r:
             body = await r.text()
-            ok = r.status == 200 and '"ok"' in body
-            if not ok:
+            if r.status != 200 or '"ok"' not in body:
                 raise RuntimeError(f"status={r.status} body={body[:120]}")
         WATCH_STATE["last_ok"] = int(time.time())
         WATCH_STATE["last_error"] = ""
@@ -963,8 +979,9 @@ async def _watch_once():
         if WATCH_STATE["fails"] == 3 and BOT_TOKEN and ADMIN_ID:
             try:
                 bot = Bot(token=BOT_TOKEN)
-                await bot.send_message(ADMIN_ID,
-                    "⚠️ VPN-бот не отвечает 3 проверки подряд.\n"
+                await bot.send_message(
+                    ADMIN_ID,
+                    "\u26a0\ufe0f VPN-бот не отвечает 3 проверки подряд.\n"
                     f"Ошибка: {WATCH_STATE['last_error']}")
             except Exception as e2:
                 log.error("watchdog alert failed: %s", e2)
@@ -978,6 +995,29 @@ async def watch_loop():
             log.warning("watch loop error: %s", e)
         WATCH_STATE["checks"] += 1
         await asyncio.sleep(WATCH_INTERVAL)
+
+
+# ---------------- Mini App: подключение к Telegram ----------------
+async def setup_webapp(bot: Bot):
+    """Регистрируем Mini App: кнопка меню и команда /app открывают тарифы."""
+    url = f"https://{SUB_HOST}/app"
+    try:
+        await bot.set_chat_menu_button(menu_button=WebAppInfo(url=url))
+    except Exception as e:
+        log.warning("menu button failed: %s", e)
+    try:
+        await bot.set_my_commands([
+            Command("start", "Попробовать"),
+            Command("app", "Тарифы и оплата"),
+            Command("my", "Моя подписка"),
+            Command("speed", "Замерить скорость"),
+            Command("node", "Выбрать сервер"),
+            Command("ref", "Пригласить друга"),
+            Command("faq", "Вопросы"),
+            Command("support", "Поддержка"),
+        ])
+    except Exception as e:
+        log.warning("set commands failed: %s", e)
 
 
 async def main():
@@ -997,6 +1037,7 @@ async def main():
     dp.include_router(router)
     asyncio.create_task(cleanup_loop())
     asyncio.create_task(watch_loop())
+    asyncio.create_task(setup_webapp(bot))
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
