@@ -559,6 +559,30 @@ async def open_client(request):
         "sub_url": url,
     })
 
+def admin_ok(request):
+    """Доступ только для админа: заголовок X-Admin-Token или uid в query."""
+    tok = os.getenv("ADMIN_TOKEN", "")
+    hdr = request.headers.get("X-Admin-Token", "")
+    if tok and hdr == tok:
+        return True
+    return request.query.get("uid", "") == str(ADMIN_ID)
+
+async def provision_api(request):
+    """Создать клиента Xray для пользователя (ops)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    uid = int(request.query.get("uid", "0"))
+    ok = await provision(uid)
+    u = get_user(uid)
+    return web.json_response({"uid": uid, "ok": ok, "uuid": u.get("uuid"),
+                              "provisioned": u.get("provisioned", 0)})
+
+async def clients_api(request):
+    """Список клиентов, заведённых на нодах."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    return web.json_response({"clients": xray_admin._load_map()})
+
 async def nodes_api(request):
     """Готовность нод: SSH доступен, Xray активен, сколько клиентов."""
     rows = await xray_admin.nodes_ready()
@@ -577,6 +601,8 @@ def build_app():
     app.router.add_get("/open-client", open_client)
     app.router.add_get("/api/speed", speed_api)
     app.router.add_get("/api/nodes", nodes_api)
+    app.router.add_get("/api/provision", provision_api)
+    app.router.add_get("/api/clients", clients_api)
     return app
 
 async def cleanup_loop():
