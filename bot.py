@@ -25,6 +25,7 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 DB_PATH = os.getenv("DB_PATH", "vpn.sqlite3")
+MAP_PATH = os.getenv("XRAY_MAP_PATH", "xray_clients.json")
 TRIAL_HOURS = int(os.getenv("TRIAL_HOURS", "24"))
 TRIAL_GB = float(os.getenv("TRIAL_GB", "2"))
 # Прайс выровнен по рынку РФ (медиана 250-350 ₽/мес, ноябрь 2026).
@@ -552,21 +553,68 @@ async def landing(request):
              .replace("__UUID__", uid or "demo"))
     return web.Response(text=html_, content_type="text/html")
 
+OPEN_CLIENT_HTML = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Открыть в клиенте — Защищённый доступ</title>
+<style>
+:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:28px 20px 64px}
+h1{font-size:24px;margin:0 0 6px}.lead{color:var(--mut);margin:0 0 22px}
+.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:18px;margin:0 0 14px}
+.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:14px;border-radius:11px;margin:0 0 10px;font-weight:600}
+.btn.ghost{background:#232733}
+code{background:#0b0d11;padding:3px 7px;border-radius:6px;font-size:13px;word-break:break-all}
+small{color:var(--mut)}
+</style></head><body><div class="wrap">
+<h1>Подключиться без Telegram</h1>
+<p class="lead">Шаг 1 — установите клиент. Шаг 2 — откройте подписку. Шаг 3 — включите VPN и только потом запускайте Telegram.</p>
+<div class="card">
+<a class="btn" href="__HAPP__">Открыть в Happ (Android)</a>
+<a class="btn ghost" href="__V2RAY__">Открыть в v2rayNG (Android)</a>
+<a class="btn ghost" href="__SUB__">Скопировать ссылку подписки</a>
+</div>
+<div class="card"><b>Если клиент не установлен</b><br>
+<small>Happ — Google Play, «Happ». v2rayNG — GitHub, «v2rayNG». На iOS — Streisand, на ПК — NekoBox или ClashMeta.</small></div>
+<div class="card"><b>Подписка</b><br><code>__SUB__</code></div>
+<small>Если подписка не открылась — скопируйте ссылку вручную и вставьте в клиент в разделе «Подписки».</small>
+</div></body></html>"""
+
+
 async def open_client(request):
-    """Deep-link: открыть приложение-клиент, минуя Telegram.
-    Схема happ://start-from=... / v2rayng://install-sub?url=...
-    Клиент ставит ссылку-подписку в очередь и открывается сам."""
-    uid = request.query.get("uid", "")
-    url = request.query.get("url", "")
-    if not uid or not url:
-        return web.json_response({"error": "uid and url required"}, status=400)
+    """Страница-обрыв замкнутого круга: подключиться к VPN без Telegram.
+
+    Без VPN не зайти в Telegram -> значит конфиг должен отдаваться по обычной
+    HTTPS-ссылке, а не из-под Telegram. Здесь — кнопки импорта в клиент.
+    """
+    uid = request.query.get("uid", "").strip()
+    url = request.query.get("url", "").strip()
+    if not uid:
+        uid = request.query.get("uuid", "").strip()
+    if not url:
+        url = request.query.get("sub", "").strip()
+    if not url:
+        # подписку восстанавливаем по uid из БД
+        try:
+            uid_i = int(uid)
+        except Exception:
+            uid_i = 0
+        if uid_i:
+            with db() as c:
+                row = c.execute("SELECT uuid FROM users WHERE uid=?", (uid_i,)).fetchone()
+            if row:
+                url = sub_url(row["uuid"])
+    if not url:
+        return web.Response(status=400, text="missing uid or url")
     import urllib.parse
     q = urllib.parse.quote(url, safe="")
-    return web.json_response({
-        "happ": f"happ://start-from=subscription&url={q}",
-        "v2rayng": f"v2rayng://install-sub?url={q}",
-        "sub_url": url,
-    })
+    html = (OPEN_CLIENT_HTML
+            .replace("__HAPP__", f"happ://start-from=subscription&url={q}")
+            .replace("__V2RAY__", f"v2rayng://install-sub?url={q}")
+            .replace("__SUB__", url))
+    return web.Response(text=html, content_type="text/html")
 
 
 TERMS_HTML = """<!doctype html>
@@ -759,8 +807,21 @@ async def speed_api(request):
     return web.json_response({"nodes": rows})
 
 
+@web.middleware
+async def error_mw(request, handler):
+    """Любая необработанная ошибка — 500 с трейсбеком в ответе (в проде это чинится быстро)."""
+    try:
+        return await handler(request)
+    except web.HTTPException:
+        raise
+    except Exception as e:
+        log.error("unhandled %s %s: %s", request.method, request.path, traceback.format_exc())
+        return web.json_response({"error": "internal", "detail": str(e)[:200],
+                                  "traceback": traceback.format_exc()[-1200:]}, status=500)
+
+
 def build_app():
-    app = web.Application()
+    app = web.Application(middlewares=[error_mw])
     app.router.add_get("/sub/{uuid}", sub_handler)
     app.router.add_get("/health", health)
     app.router.add_get("/", landing)
