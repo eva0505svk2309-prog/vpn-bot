@@ -646,6 +646,37 @@ async def provision_api(request):
     return web.json_response({"uid": uid, "ok": ok, "uuid": u.get("uuid"),
                               "provisioned": u.get("provisioned", 0)})
 
+async def restore_api(request):
+    """Восстановить запись пользователя (ops): uuid + триал + provisioned."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    uid = int(request.query.get("uid", "0"))
+    uuid_ = request.query.get("uuid", "").strip()
+    if not uuid_:
+        return web.json_response({"error": "uuid required"}, status=400)
+    hours = int(request.query.get("trial_hours", "0"))
+    now = int(time.time())
+    kw = {"uuid": uuid_}
+    if hours > 0:
+        kw["trial_until"] = now + hours * 3600
+        kw["trial_used"] = 1
+    set_user(uid, **kw)
+    prov = await provision(uid)
+    u = get_user(uid)
+    return web.json_response({"uid": uid, "uuid": u.get("uuid"), "ok": prov,
+                              "trial_until": u.get("trial_until"), "sub_until": u.get("sub_until"),
+                              "provisioned": u.get("provisioned")})
+
+async def db_api(request):
+    """Состояние БД по пользователю (ops)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    uid = int(request.query.get("uid", "0"))
+    u = get_user(uid)
+    with db() as c:
+        pays = [dict(r) for r in c.execute("SELECT * FROM payments WHERE uid=? ORDER BY ts DESC LIMIT 10", (uid,)).fetchall()]
+    return web.json_response({"user": u, "payments": pays})
+
 async def clients_api(request):
     """Список клиентов, заведённых на нодах."""
     if not admin_ok(request):
@@ -674,6 +705,8 @@ def build_app():
     app.router.add_get("/offer", terms_page)
     app.router.add_get("/api/provision", provision_api)
     app.router.add_get("/api/clients", clients_api)
+    app.router.add_get("/api/restore", restore_api)
+    app.router.add_get("/api/db", db_api)
     return app
 
 async def cleanup_loop():
