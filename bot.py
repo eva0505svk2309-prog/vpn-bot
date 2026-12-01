@@ -821,6 +821,45 @@ async def db_api(request):
     return web.json_response({"user": u, "payments": pays,
                               "clients": xray_admin._load_map()})
 
+async def refund_api(request):
+    """Зафиксировать возврат: платёж -> refunded, доступ снять, клиента снести (ops)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    uid = int(request.query.get("uid", "0"))
+    charge = request.query.get("charge_id", "").strip()
+    stars = int(request.query.get("stars", "0"))
+    plan = request.query.get("plan", "30d")
+    now = int(time.time())
+    get_user(uid)
+    with db() as c:
+        if charge:
+            row = c.execute("SELECT id FROM payments WHERE charge_id=? AND status='paid'",
+                            (charge,)).fetchone()
+            if row:
+                c.execute("UPDATE payments SET status='refunded' WHERE id=?", (row["id"],))
+                logged = True
+            else:
+                c.execute("INSERT INTO payments(uid,plan,stars,charge_id,ts,status) "
+                          "VALUES(?,?,?,?,?,?)", (uid, plan, stars, charge, now, "refunded"))
+                logged = True
+        else:
+            logged = False
+    # доступ снимаем полностью: и подписку, и триал
+    set_user(uid, sub_until=0, trial_until=0, trial_used=1, refunded=1)
+    u = get_user(uid)
+    # клиента Xray сносим с нод
+    removed = False
+    if u.get("uuid"):
+        try:
+            removed = await xray_admin.del_client(u["uuid"])
+        except Exception as e:
+            log.error("del_client failed: %s", traceback.format_exc())
+    set_user(uid, provisioned=0)
+    return web.json_response({"uid": uid, "payment_logged": logged, "client_removed": removed,
+                              "sub_until": u.get("sub_until"), "trial_until": u.get("trial_until"),
+                              "refunded": u.get("refunded"), "provisioned": u.get("provisioned")})
+
+
 async def cleanup_api(request):
     """Запустить проход очистки вручную + показать состояние (ops)."""
     if not admin_ok(request):
@@ -917,6 +956,7 @@ def build_app():
     app.router.add_get("/api/cleanup", cleanup_api)
     app.router.add_get("/api/restore", restore_api)
     app.router.add_get("/api/db", db_api)
+    app.router.add_get("/api/refund", refund_api)
     return app
 
 CLEANUP_STATE = {"last_run": 0, "last_error": "", "runs": 0, "removed": 0, "checked": 0}
