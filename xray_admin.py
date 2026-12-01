@@ -113,7 +113,11 @@ def client_exists(uuid_):
 
 
 async def recover_map():
-    """Восстановить карту клиентов из конфигов нод (после перезапуска контейнера)."""
+    """Синхронизировать карту клиентов с реальным состоянием нод.
+
+    Клиент, которого больше нет на нодах, из карты выбрасывается:
+    иначе он навсегда остаётся «живым» и блокирует выдачу подписки.
+    """
     out = {}
     cmd = ("python3 -c \"import json;d=json.load(open('/etc/xray/config.json'));"
            "print(' '.join(sorted({c['id'] for i in d['inbounds'] "
@@ -125,11 +129,14 @@ async def recover_map():
                 out.setdefault(u, {"hosts": [], "ts": 0})["hosts"].append(h)
         except Exception as e:
             log.warning("map recovery on %s failed: %s", h, e)
-    if out:
-        m = _load_map()
-        m.update(out)
-        _save_map(m)
-    return out
+    old = _load_map()
+    merged = {}
+    for u, rec in out.items():
+        prev = old.get(u) or {}
+        merged[u] = {"hosts": rec["hosts"], "ts": prev.get("ts") or 0}
+    if merged != old:
+        _save_map(merged)
+    return merged
 
 
 async def ensure_client(uuid_):

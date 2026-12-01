@@ -681,7 +681,10 @@ async def db_api(request):
     u = get_user(uid)
     with db() as c:
         pays = [dict(r) for r in c.execute("SELECT * FROM payments WHERE uid=? ORDER BY ts DESC LIMIT 10", (uid,)).fetchall()]
-    return web.json_response({"user": u, "payments": pays})
+    # карта должна отражать реальное состояние нод, иначе в ней копятся мёртвые uuid
+    await xray_admin.recover_map()
+    return web.json_response({"user": u, "payments": pays,
+                              "clients": xray_admin._load_map()})
 
 async def clients_api(request):
     """Список клиентов, заведённых на нодах."""
