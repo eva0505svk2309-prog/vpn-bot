@@ -361,13 +361,27 @@ async def pre_checkout(q):
 
 @router.message(F.successful_payment)
 async def on_pay(message, bot: Bot):
-    sp = message.message.successful_payment
+    sp = message.successful_payment
     try: plan = sp.invoice_payload.split("_")[1]
     except Exception: plan = ""
     if plan not in PLANS:
         log.warning("unknown plan payload: %s", sp.invoice_payload); return
     stars, days, name = PLANS[plan]
-    until = grant_days(message.from_user.id, days)
+    uid = message.from_user.id
+    charge = sp.telegram_payment_charge_id
+    # идемпотентность: повторный successful_payment не должен начислять дни дважды
+    with db() as c:
+        row = c.execute("SELECT id FROM payments WHERE charge_id=? AND status='paid'", (charge,)).fetchone()
+    if row:
+        u0 = get_user(uid)
+        log.info("payment %s already recorded, skip grant", charge)
+        until0 = grant_days(uid, 0)
+        await message.answer(
+            "Оплата уже зачислена. Доступ до <b>%s</b>.\n\nПодписка:\n<code>%s</code>"
+            % (time.strftime('%d.%m.%Y', time.localtime(until0)), sub_url(u0['uuid'])),
+            parse_mode=ParseMode.HTML)
+        return
+    until = grant_days(uid, days)
     with db() as c:
         c.execute("INSERT INTO payments(uid,plan,stars,charge_id,ts,status) VALUES(?,?,?,?,?,?)",
                   (message.from_user.id, plan, sp.total_amount,
