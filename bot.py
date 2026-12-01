@@ -10,6 +10,7 @@
   NPD_INN, NPD_TOKEN, NPD_CERT_PATH, NPD_CERT_PASS (для чеков НПД)
 """
 import os, json, time, base64, uuid, sqlite3, logging, asyncio, html
+import traceback
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import Command, CommandObject
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
@@ -462,7 +463,9 @@ async def sub_handler(request):
     })
 
 async def health(request):
-    return web.json_response({"ok": True, "nodes": len(NODES)})
+    return web.json_response({"ok": True, "nodes": len(NODES),
+                              "db_path": DB_PATH, "map_path": MAP_PATH,
+                              "cleanup": CLEANUP_STATE})
 
 
 # ---------------- Веб: разрыв замкнутого круга ----------------
@@ -682,9 +685,48 @@ async def db_api(request):
     with db() as c:
         pays = [dict(r) for r in c.execute("SELECT * FROM payments WHERE uid=? ORDER BY ts DESC LIMIT 10", (uid,)).fetchall()]
     # карта должна отражать реальное состояние нод, иначе в ней копятся мёртвые uuid
-    await xray_admin.recover_map()
+    try:
+        await xray_admin.recover_map()
+    except Exception as e:
+        log.error("recover_map failed: %s", traceback.format_exc())
+        return web.json_response({"user": u, "payments": pays, "error": str(e)[:300],
+                                  "clients": xray_admin._load_map()})
     return web.json_response({"user": u, "payments": pays,
                               "clients": xray_admin._load_map()})
+
+async def cleanup_api(request):
+    """Запустить проход очистки вручную + показать состояние (ops)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    try:
+        await cleanup_once()
+        CLEANUP_STATE["last_run"] = int(time.time())
+        CLEANUP_STATE["last_error"] = ""
+        CLEANUP_STATE["runs"] += 1
+    except Exception as e:
+        CLEANUP_STATE["last_error"] = str(e)[:200]
+    return web.json_response({"cleanup": CLEANUP_STATE,
+                              "clients": xray_admin._load_map()})
+
+async def diag_api(request):
+    """Диагностика: прогнать recover_map и вернуть трейсбек, если что-то падает."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    out = {"map_path": MAP_PATH, "db_path": DB_PATH, "ssh_hosts": xray_admin.SSH_HOSTS,
+           "ssh_timeout": xray_admin.SSH_TIMEOUT, "has_key": bool(xray_admin.SSH_KEY_B64)}
+    try:
+        m = await asyncio.wait_for(xray_admin.recover_map(), timeout=40)
+        out["recover_map"] = "ok"
+        out["clients"] = m
+    except Exception as e:
+        out["recover_map"] = "FAIL"
+        out["error"] = str(e)[:300]
+        out["traceback"] = traceback.format_exc()[-1500:]
+    try:
+        out["nodes_ready"] = await asyncio.wait_for(xray_admin.nodes_ready(), timeout=40)
+    except Exception as e:
+        out["nodes_ready"] = "FAIL: %s" % str(e)[:200]
+    return web.json_response(out)
 
 async def clients_api(request):
     """Список клиентов, заведённых на нодах."""
@@ -692,10 +734,25 @@ async def clients_api(request):
         return web.json_response({"error": "forbidden"}, status=403)
     return web.json_response({"clients": xray_admin._load_map()})
 
+_nodes_cache = {"ts": 0, "rows": []}
+
+
 async def nodes_api(request):
-    """Готовность нод: SSH доступен, Xray активен, сколько клиентов."""
-    rows = await xray_admin.nodes_ready()
-    return web.json_response({"nodes": rows})
+    """Готовность нод: SSH доступен, Xray активен, сколько клиентов.
+
+    SSH-опрос не должен висеть дольше таймаута клиента — кэшируем результат.
+    """
+    now = int(time.time())
+    if now - _nodes_cache["ts"] < 60 and _nodes_cache["rows"]:
+        return web.json_response({"nodes": _nodes_cache["rows"], "cached": True})
+    try:
+        rows = await asyncio.wait_for(xray_admin.nodes_ready(), timeout=25)
+        _nodes_cache.update({"ts": now, "rows": rows})
+        return web.json_response({"nodes": rows})
+    except Exception as e:
+        log.warning("nodes_ready failed: %s", e)
+        return web.json_response({"nodes": _nodes_cache["rows"], "stale": True,
+                                  "error": str(e)[:200]})
 
 async def speed_api(request):
     rows = await rank_nodes()
@@ -714,26 +771,48 @@ def build_app():
     app.router.add_get("/offer", terms_page)
     app.router.add_get("/api/provision", provision_api)
     app.router.add_get("/api/clients", clients_api)
+    app.router.add_get("/api/diag", diag_api)
+    app.router.add_get("/api/cleanup", cleanup_api)
     app.router.add_get("/api/restore", restore_api)
     app.router.add_get("/api/db", db_api)
     return app
 
+CLEANUP_STATE = {"last_run": 0, "last_error": "", "runs": 0, "removed": 0, "checked": 0}
+
+
+async def cleanup_once():
+    """Один проход: убрать с нод клиентов, у которых истёк доступ."""
+    now = int(time.time())
+    with db() as c:
+        # клиент сносим только когда истёк И триал, И подписка.
+        # Условие OR сносило бы клиента у оплативших, у которых истёк триал.
+        rows = c.execute(
+            "SELECT uid, uuid FROM users WHERE uuid!='' "
+            "AND (sub_until<=0 OR sub_until<?) AND (trial_until<=0 OR trial_until<?)",
+            (now, now)).fetchall()
+    CLEANUP_STATE["checked"] = len(rows)
+    for r in rows:
+        ok = await xray_admin.del_client(r["uuid"])
+        if ok:
+            set_user(r["uid"], provisioned=0)
+            CLEANUP_STATE["removed"] += 1
+            log.info("cleanup uid=%s uuid=%s", r["uid"], r["uuid"])
+    return len(rows)
+
+
 async def cleanup_loop():
-    """Раз в час убираем с нод клиентов, у которых истёк доступ."""
+    """Первый проход — сразу при старте, дальше раз в час."""
     while True:
         try:
-            now = int(time.time())
-            with db() as c:
-                rows = c.execute("SELECT uid, uuid FROM users WHERE (sub_until>0 AND sub_until<?) OR (trial_until>0 AND trial_until<?)",
-                                 (now, now)).fetchall()
-            for r in rows:
-                ok = await xray_admin.del_client(r["uuid"])
-                if ok:
-                    set_user(r["uid"], provisioned=0)
-                    log.info("cleanup uid=%s uuid=%s", r["uid"], r["uuid"])
+            await cleanup_once()
+            CLEANUP_STATE["last_run"] = int(time.time())
+            CLEANUP_STATE["last_error"] = ""
+            CLEANUP_STATE["runs"] += 1
         except Exception as e:
+            CLEANUP_STATE["last_error"] = str(e)[:200]
             log.warning("cleanup error: %s", e)
         await asyncio.sleep(3600)
+
 
 async def main():
     init_db()

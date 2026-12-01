@@ -50,7 +50,12 @@ async def _run(host, cmd):
         c = _ssh(host)
         _, out, err = c.exec_command(cmd, timeout=SSH_TIMEOUT + 10)
         return out.read().decode(errors="replace").strip(), err.read().decode(errors="replace").strip()
-    return await asyncio.get_running_loop().run_in_executor(None, _do)
+    try:
+        return await asyncio.get_running_loop().run_in_executor(None, _do)
+    except Exception:
+        # соединение могло протухнуть — переподключаемся и пробуем один раз
+        _clients.pop(host, None)
+        return await asyncio.get_running_loop().run_in_executor(None, _do)
 
 
 def _load_map():
