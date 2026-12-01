@@ -221,11 +221,40 @@ def kb_plans(uid=None):
     rows.append([InlineKeyboardButton(text="🎁 Попробовать бесплатно", callback_data="trial")])
     rows.append([InlineKeyboardButton(text="📖 Как подключить (без Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
                  InlineKeyboardButton(text="⚡ Скорость серверов", callback_data="speed")])
-    rows.append([InlineKeyboardButton(text="📄 Оферта и правила", url=f"https://{SUB_HOST}/terms")])
+    rows.append([InlineKeyboardButton(text="📶 Усилитель интернета", url=f"https://{SUB_HOST}/boost"),
+                 InlineKeyboardButton(text="📄 Оферта и правила", url=f"https://{SUB_HOST}/terms")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 # ---------------- Роутер ----------------
 router = Router()
+
+@router.message(Command("boost"))
+async def cmd_boost(message):
+    """Как использовать сервис как усилитель мобильного интернета."""
+    u = get_user(message.from_user.id)
+    st, until = state_of(u)
+    if st == "none":
+        await message.answer("Сначала нужен доступ — нажмите «Попробовать» в боте.",
+                             parse_mode=ParseMode.HTML, reply_markup=kb_plans(message.from_user.id)); return
+    await message.answer(
+        "<b>Усилитель мобильного интернета</b>\n\n"
+        "Сервис выводит трафик на европейские серверы по защищённому каналу — там, где оператор режет или душит сайты, соединение идёт ровнее.\n\n"
+        "Короткий чек-лист:\n"
+        "1. Клиент: Happ / v2rayNG / Streisand / NekoBox.\n"
+        "2. Вставьте ссылку-подписку и обновите её.\n"
+        "3. Включите <b>туннельный режим</b> (весь трафик), а не прокси для отдельных приложений.\n"
+        "4. Оставьте <b>авто-выбор сервера</b>, чтобы клиент сам переключался на быструю ноду.\n"
+        "5. Тяжёлые приложения можно вынести в «раздельное туннелирование», чтобы не просела связь.\n\n"
+        "Подробности: https://" + SUB_HOST + "/boost",
+        parse_mode=ParseMode.HTML)
+
+async def boost_page_handler(request):
+    uid = request.query.get("uid", "")
+    botname = BOT_USERNAME or "zashishchenny_dostup_bot"
+    html_ = (BOOST_HTML
+             .replace("__BOT__", f"https://t.me/{botname}")
+             .replace("__UUID__", uid or "demo"))
+    return web.Response(text=html_, content_type="text/html")
 
 @router.message(Command("start"))
 async def cmd_start(message, command: CommandObject):
@@ -251,7 +280,8 @@ async def cmd_my(message):
             [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}")],
             [InlineKeyboardButton(text="💳 Тарифы и оплата", url=f"https://{SUB_HOST}/app")],
             [InlineKeyboardButton(text="⚡ Проверить скорость", callback_data="speed"),
-             InlineKeyboardButton(text="📢 Канал сервиса", url=CHANNEL_URL)],
+             InlineKeyboardButton(text="📶 Усилитель интернета", url=f"https://{SUB_HOST}/boost")],
+            [InlineKeyboardButton(text="📢 Канал сервиса", url=CHANNEL_URL)],
         ]))
 
 @router.message(Command("reprovision"))
@@ -562,6 +592,13 @@ code{background:#0b0d11;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 </div>
 
 <div class="card">
+<h2>📶 Усилитель мобильного интернета</h2>
+<p>Если мобильная сеть режет или душит отдельные сайты и приложения — сервис выводит трафик на европейские серверы по защищённому каналу, и соединение идёт ровнее.</p>
+<p>Что делать: включить <b>туннельный режим</b> в клиенте, оставить <b>авто-выбор сервера</b>, а тяжёлые приложения вынести в «раздельное туннелирование». И да — сначала включите VPN, потом открывайте Telegram, иначе получится замкнутый круг.</p>
+<a class="btn ghost" href="/boost">Как это работает</a>
+</div>
+
+<div class="card">
 <h2>Если мобильный интернет слабый</h2>
 <p>Клиент умеет <b>автоматически менять сервер</b>: замер скорости до всех нод идёт в фоне.</p>
 <ul>
@@ -658,6 +695,87 @@ async def open_client(request):
     return web.Response(text=html, content_type="text/html")
 
 
+
+BOOST_HTML = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Усилитель мобильного интернета — Защищённый доступ</title>
+<style>
+:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21;--gold:#f5c451}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:720px;margin:0 auto;padding:28px 20px 64px}
+h1{font-size:25px;margin:0 0 6px}
+.lead{color:var(--mut);margin:0 0 22px}
+.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:18px;margin:0 0 14px}
+.card h2{font-size:17px;margin:0 0 8px}
+.card p{margin:0 0 10px;color:#c6cad1;font-size:15px}
+ol,ul{margin:6px 0;padding-left:20px;color:#c6cad1;font-size:15px}
+li{margin:6px 0}
+b{color:#fff}
+code{background:#0b0d11;padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
+.kv{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #232733;font-size:15px}
+.kv:last-child{border-bottom:0}
+.pill{display:inline-block;background:#1d2a44;color:#9cc0ff;padding:3px 10px;border-radius:999px;font-size:13px}
+.note{color:var(--mut);font-size:13px;margin-top:10px}
+a{color:var(--acc)}
+.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:13px;border-radius:11px;margin:10px 0 4px;font-weight:600}
+.btn.ghost{background:#232733;color:var(--fg);font-weight:500}
+</style></head><body><div class="wrap">
+<h1>Усилитель мобильного интернета</h1>
+<p class="lead">Как использовать «Защищённый доступ», когда мобильная сеть сама по себе слабая.</p>
+
+<div class="card">
+<h2>Коротко</h2>
+<p>Сервис не ускоряет интернет сам по себе. Он <b>выводит трафик на серверы в Европе по защищённому каналу</b> и обходит сети, где ваш оператор режет или замедляет отдельные сайты и приложения.</p>
+<p>Практический эффект: там, где мобильный интернет «заикается» на Telegram, YouTube, почте — соединение идёт через другую сеть и работает ровнее.</p>
+</div>
+
+<div class="card">
+<h2>1. Подготовка</h2>
+<ol>
+<li>Оплатите доступ в боте — подписка нужна, чтобы получить ссылку.</li>
+<li>Установите клиент: Android — <b>Happ</b> или <b>v2rayNG</b>, iOS — <b>Streisand</b>, Windows/Mac — <b>NekoBox</b> или <b>ClashMeta</b>.</li>
+<li>Вставьте ссылку-подписку: «Подписки» → «+» → вставьте → обновить.</li>
+</ol>
+</div>
+
+<div class="card">
+<h2>2. Режим «усиления»</h2>
+<ul>
+<li>В клиенте включите <b>VPN как единственный маршрут</b> (whole-device / tunnel mode), а не «через прокси» для отдельных приложений.</li>
+<li>Оставьте <b>авто-выбор сервера</b>: клиент меряет задержку до всех нод и переключается сам, если текущая стала медленной.</li>
+<li>Что именно маршрутизировать, решает режим <b>«Раздельное туннелирование»</b> (split tunneling): в него можно отправить только тяжёлые приложения, а мессенджеры оставить на обычной сети — так связь не просядет при слабом сигнале.</li>
+</ul>
+</div>
+
+<div class="card">
+<h2>3. Если всё равно тормозит</h2>
+<div class="kv"><span>Пинг выше 200 мс</span><span>выберите другую ноду в боте: /speed</span></div>
+<div class="kv"><span>Обрывы в 4G</span><span>включите «авто-выбор» в клиенте</span></div>
+<div class="kv"><span>Дуэт SIM</span><span>вынесите SIM с интернетом в отдельный слот</span></div>
+<div class="kv"><span>Экономия трафика</span><span>сжатие в клиенте, если поддерживается</span></div>
+</div>
+
+<div class="card">
+<h2>4. Чего сервис не делает</h2>
+<ul>
+<li>Не увеличивает скорость вашего мобильного оператора.</li>
+<li>Не работает, если на телефоне вообще нет сети.</li>
+<li>Не обходит блокировку самого Telegram, если вы уже внутри Telegram и не включили VPN в клиенте — сначала включите VPN, потом открывайте мессенджер.</li>
+</ul>
+</div>
+
+<div class="card">
+<h2>Порядок включения</h2>
+<p><b>Сначала включите VPN в клиенте, потом открывайте Telegram и другие приложения.</b> Обратный порядок даёт «замкнутый круг»: приложение не запустится, пока не поднимется туннель.</p>
+<a class="btn" href="__BOT__">Открыть бота</a>
+<a class="btn ghost" href="/sub/__UUID__?links=1">Скачать конфигурацию (vless, .txt)</a>
+</div>
+
+<p class="note">Сервис предоставляет шифрованный доступ к сети. Ответственность за соблюдение законов и правил оператора связи лежит на пользователе.</p>
+</div></body></html>"""
+
 TERMS_HTML = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -692,6 +810,17 @@ a{color:var(--acc)}
 <li>Персональный доступ к серверам Исполнителя на срок оплаченной подписки.</li>
 <li>Один активный клиент (одно устройство или профиль) на период подписки.</li>
 <li>Бесплатный пробный период (триал) — один раз, срок и объём указаны в боте.</li>
+<li>Ограничение по трафику за период подписки — <b>10 Мбит/с (эквивалент скорости), фактический объём трафика — в соответствии с тарифом</b>. При исчерпании лимита доступ приостанавливается до следующего периода; оплаченный срок при этом не продлевается.</li>
+<li>Возможность переключения между серверами и закрепления предпочтительного сервера.</li>
+</ul></div>
+
+<div class="card"><h2>3-1. Реферальная программа</h2>
+<p>Заказчик может пригласить друзей по своей реферальной ссылке. За каждые три активированных приглашённых пригласитель получает <b>7 дней</b> доступа в подарок. Начисление происходит автоматически в боте. Накопительные дни не обмениваются на деньги и не переносятся на другую подписку. При злоупотреблениях (накрутка, оплата с одного аккаунта) Исполнитель вправе аннулировать начисленный бонус.</p></div>
+
+<ul>
+<li>Персональный доступ к серверам Исполнителя на срок оплаченной подписки.</li>
+<li>Один активный клиент (одно устройство или профиль) на период подписки.</li>
+<li>Бесплатный пробный период (триал) — один раз, срок и объём указаны в боте.</li>
 </ul></div>
 
 <div class="card"><h2>4. Обязанности Заказчика</h2>
@@ -703,7 +832,19 @@ a{color:var(--acc)}
 </ul></div>
 
 <div class="card"><h2>5. Возврат</h2>
-<p>Если подключение технически невозможно по причинам на стороне Исполнителя, Заказчик вправе запросить возврат неиспользованного периода пропорционально. Обращения принимаются в боте в разделе поддержки в течение 24 часов с момента обнаружения неисправности. Возвраты Stars оформляются через Telegram Fragment.</p></div>
+<p>Если подключение технически невозможно по причинам на стороне Исполнителя, Заказчик вправе запросить возврат неиспользованного периода пропорционально. Обращения принимаются в боте в разделе поддержки в течение 24 часов с момента обнаружения неисправности.</p>
+<p><b>Порядок возврата Stars:</b></p>
+<ol>
+<li>Заказчик отправляет команду /refund в боте не позднее 7 календарных дней с момента первой оплаты.</li>
+<li>Возврат оформляется через Telegram (Fragment) на тот же аккаунт, которым была произведена оплата.</li>
+<li>При оформлении возврата доступ Заказчика прекращается: клиент удаляется с серверов Исполнителя, подписка аннулируется.</li>
+<li>Возврату подлежит сумма, фактически списанная за Stars, за вычетом уже использованного периода — пропорционально оставшимся дням.</li>
+<li>Срок зачисления возврата — до 7 рабочих дней с момента оформления.</li>
+</ol>
+<p>Если автоматический возврат по команде недоступен, обращение обрабатывается вручную через поддержку.</p></div>
+
+<div class="card"><h2>5-1. Использование как «усилителя мобильного интернета»</h2>
+<p>Сервис предоставляет шифрованный доступ к сети. Он не изменяет параметры сети оператора связи и не увеличивает скорость мобильного интернета. Заказчик вправе использовать подключение для устойчивого доступа к ресурсам, доступность которых ограничена его оператором, включая мессенджеры. За соблюдение законов, правил оператора связи и условий тарифа отвечает Заказчик. Подробности — в разделе <a href="/boost">«Усилитель мобильного интернета»</a>.</p></div>
 
 <div class="card"><h2>6. Ограничение ответственности</h2>
 <p>Исполнитель не гарантирует бесперебойной работы сервиса, включая перебои у хостинг-провайдера, изменения сетевой инфраструктуры и ограничения на стороне Заказчика. Исполнитель не отвечает за убытки, возникшие из-за использования или невозможности использования сервиса.</p></div>
@@ -938,6 +1079,31 @@ async def error_mw(request, handler):
                                   "traceback": traceback.format_exc()[-1200:]}, status=500)
 
 
+async def status_api(request):
+    """Сводка для внешнего мониторинга: одна проверка вместо нескольких (ops)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    now = int(time.time())
+    with db() as c:
+        users = c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+        active = c.execute("SELECT COUNT(*) n FROM users WHERE sub_until>?", (now,)).fetchone()["n"]
+        trials = c.execute("SELECT COUNT(*) n FROM users WHERE trial_until>?", (now,)).fetchone()["n"]
+        paid = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='paid'").fetchone()
+        unpaid = c.execute("SELECT COUNT(*) n FROM payments WHERE status='paid' AND uid NOT IN "
+                           "(SELECT uid FROM users WHERE sub_until>? OR trial_until>?)", (now, now)).fetchone()["n"]
+    nodes = await xray_admin.nodes_ready()
+    return web.json_response({
+        "ok": all(n.get("active") for n in nodes) and WATCH_STATE.get("fails", 0) == 0,
+        "ts": now,
+        "users": users, "active": active, "trials": trials,
+        "paid_count": paid["n"], "stars_total": paid["s"],
+        "paid_without_access": unpaid,
+        "nodes": nodes,
+        "watch": WATCH_STATE,
+        "cleanup": CLEANUP_STATE,
+    })
+
+
 def build_app():
     app = web.Application(middlewares=[error_mw])
     app.router.add_get("/sub/{uuid}", sub_handler)
@@ -957,6 +1123,8 @@ def build_app():
     app.router.add_get("/api/restore", restore_api)
     app.router.add_get("/api/db", db_api)
     app.router.add_get("/api/refund", refund_api)
+    app.router.add_get("/api/status", status_api)
+    app.router.add_get("/boost", boost_page_handler)
     return app
 
 CLEANUP_STATE = {"last_run": 0, "last_error": "", "runs": 0, "removed": 0, "checked": 0}
