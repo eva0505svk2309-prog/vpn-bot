@@ -9,14 +9,14 @@
   STARS_7D=250, STARS_30D=900, STARS_90D=2400, STARS_365D=8000,
   NPD_INN, NPD_TOKEN, NPD_CERT_PATH, NPD_CERT_PASS (для чеков НПД)
 """
-import os, json, time, base64, uuid, sqlite3, logging
+import os, json, time, base64, uuid, sqlite3, logging, asyncio
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import Command, CommandObject
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 from aiogram.enums import ParseMode
 from aiohttp import web
 
-BOT_TOKEN = os.environ["BOT_TOKEN"]
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 SUPPORT_USER = os.getenv("SUPPORT_USER", "")
 SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
@@ -327,17 +327,20 @@ def build_app():
 
 async def main():
     init_db()
-    bot = Bot(token=BOT_TOKEN)
-    dp = Dispatcher()
-    dp.include_router(router)
     app = build_app()
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", int(os.getenv("PORT", "8080")))
     await site.start()
-    log.info("started, nodes=%s", len(NODES))
+    log.info("http started, nodes=%s", len(NODES))
+    if not BOT_TOKEN:
+        log.warning("BOT_TOKEN is empty — http API only, telegram polling disabled")
+        while True:
+            await asyncio.sleep(3600)
+    bot = Bot(token=BOT_TOKEN)
+    dp = Dispatcher()
+    dp.include_router(router)
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
-    import asyncio
     asyncio.run(main())
