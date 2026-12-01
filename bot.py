@@ -16,6 +16,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 from aiogram.enums import ParseMode
 from aiohttp import web
+import aiohttp as aiohttp_session
 import xray_admin
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -248,6 +249,7 @@ async def cmd_my(message):
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}")],
+            [InlineKeyboardButton(text="💳 Тарифы и оплата", url=f"https://{SUB_HOST}/app")],
             [InlineKeyboardButton(text="⚡ Проверить скорость", callback_data="speed"),
              InlineKeyboardButton(text="📢 Канал сервиса", url=CHANNEL_URL)],
         ]))
@@ -481,7 +483,7 @@ async def sub_handler(request):
 async def health(request):
     return web.json_response({"ok": True, "nodes": len(NODES),
                               "db_path": DB_PATH, "map_path": MAP_PATH,
-                              "cleanup": CLEANUP_STATE})
+                              "cleanup": CLEANUP_STATE, "watch": WATCH_STATE})
 
 
 # ---------------- Веб: разрыв замкнутого круга ----------------
@@ -696,6 +698,44 @@ a{color:var(--acc)}
 </div></body></html>"""
 
 
+MINI_APP_HTML = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Тарифы — Защищённый доступ</title>
+<style>
+:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21;--gold:#f5c451}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:520px;margin:0 auto;padding:26px 18px 64px}
+h1{font-size:24px;margin:0 0 4px}.lead{color:var(--mut);margin:0 0 20px}
+.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:16px 18px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center;gap:14px}
+.p{font-weight:600}.d{color:var(--mut);font-size:13px;margin-top:3px}
+.price{color:var(--gold);font-weight:700;white-space:nowrap}
+.stars{color:var(--mut);font-size:12px}
+.note{color:var(--mut);font-size:13px;margin-top:18px}
+a{color:var(--acc)}
+</style></head><body><div class="wrap">
+<h1>Доступ</h1>
+<p class="lead">Оплата Telegram Stars. Подписка начинается сразу после оплаты.</p>
+__PLANS__
+<p class="note">Тарифы продлеваются на срок покупки. Возврат Stars — 7 дней, если доступ не выдан.
+Оферта и правила: <a href="/terms">/terms</a>.</p>
+</div></body></html>"""
+
+
+def mini_app_page(request):
+    """Mini App: список тарифов. Оплата идёт кнопками в боте (deep-link)."""
+    rows = []
+    for key, (stars, days, name) in PLANS.items():
+        rows.append(
+            f'<div class="card"><div><div class="p">{html.escape(name)}</div>'
+            f'<div class="d">Полный доступ, все ноды</div></div>'
+            f'<div><div class="price">\u2b50 {stars}</div>'
+            f'<div class="stars">{days} дн.</div></div></div>')
+    page = MINI_APP_HTML.replace("__PLANS__", "\n".join(rows))
+    return web.Response(text=page, content_type="text/html")
+
+
 async def terms_page(request):
     return web.Response(text=TERMS_HTML, content_type="text/html")
 
@@ -844,6 +884,8 @@ def build_app():
     app.router.add_get("/api/speed", speed_api)
     app.router.add_get("/api/nodes", nodes_api)
     app.router.add_get("/terms", terms_page)
+    app.router.add_get("/app", mini_app_page)
+    app.router.add_get("/app/", mini_app_page)
     app.router.add_get("/offer", terms_page)
     app.router.add_get("/api/provision", provision_api)
     app.router.add_get("/api/clients", clients_api)
@@ -890,6 +932,54 @@ async def cleanup_loop():
         await asyncio.sleep(3600)
 
 
+# ---------------- Мониторинг ----------------
+WATCH_HOST = os.getenv("WATCH_HOST", "")     # host, который пингуем (пусто = self)
+WATCH_INTERVAL = int(os.getenv("WATCH_INTERVAL", "300"))
+WATCH_STATE = {"last_ok": 0, "last_error": "", "fails": 0, "checks": 0}
+
+
+async def _watch_once():
+    """Проверить, что сайт и ключевые эндпоинты отвечают."""
+    host = WATCH_HOST or os.getenv("RAILWAY_PUBLIC_DOMAIN", "")
+    if not host:
+        # запасной вариант: стягиваем собственный health через локальный порт
+        url = f"http://127.0.0.1:{os.getenv('PORT', '8080')}/health"
+    else:
+        url = f"https://{host}/health"
+    try:
+        async with aiohttp_session.get(url, timeout=15) as r:
+            body = await r.text()
+            ok = r.status == 200 and '"ok"' in body
+            if not ok:
+                raise RuntimeError(f"status={r.status} body={body[:120]}")
+        WATCH_STATE["last_ok"] = int(time.time())
+        WATCH_STATE["last_error"] = ""
+        WATCH_STATE["fails"] = 0
+    except Exception as e:
+        WATCH_STATE["fails"] += 1
+        WATCH_STATE["last_error"] = str(e)[:200]
+        log.error("watchdog failed (%s): %s", WATCH_STATE["fails"], e)
+        # три провала подряд — пишем админу
+        if WATCH_STATE["fails"] == 3 and BOT_TOKEN and ADMIN_ID:
+            try:
+                bot = Bot(token=BOT_TOKEN)
+                await bot.send_message(ADMIN_ID,
+                    "⚠️ VPN-бот не отвечает 3 проверки подряд.\n"
+                    f"Ошибка: {WATCH_STATE['last_error']}")
+            except Exception as e2:
+                log.error("watchdog alert failed: %s", e2)
+
+
+async def watch_loop():
+    while True:
+        try:
+            await _watch_once()
+        except Exception as e:
+            log.warning("watch loop error: %s", e)
+        WATCH_STATE["checks"] += 1
+        await asyncio.sleep(WATCH_INTERVAL)
+
+
 async def main():
     init_db()
     app = build_app()
@@ -906,6 +996,7 @@ async def main():
     dp = Dispatcher()
     dp.include_router(router)
     asyncio.create_task(cleanup_loop())
+    asyncio.create_task(watch_loop())
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
