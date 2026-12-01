@@ -50,6 +50,15 @@ def init_db():
             trial_until INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0,
             ref TEXT, invited INTEGER DEFAULT 0, created INTEGER,
             refunded INTEGER DEFAULT 0, node_pref TEXT DEFAULT '', provisioned INTEGER DEFAULT 0)""")
+        # миграция: добавить новые колонки в существующую таблицу
+        cols = {r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()}
+        for name, decl in (("node_pref", "TEXT DEFAULT ''"), ("provisioned", "INTEGER DEFAULT 0")):
+            if name not in cols:
+                try:
+                    c.execute(f"ALTER TABLE users ADD COLUMN {name} {decl}")
+                    log.info("migrated: added %s to users", name)
+                except Exception as e:
+                    log.warning("migration %s failed: %s", name, e)
         c.execute("""CREATE TABLE IF NOT EXISTS payments(
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
             stars INTEGER, charge_id TEXT, ts INTEGER, status TEXT)""")
@@ -219,6 +228,16 @@ async def cmd_my(message):
             [InlineKeyboardButton(text="⚡ Проверить скорость", callback_data="speed"),
              InlineKeyboardButton(text="📢 Канал сервиса", url=CHANNEL_URL)],
         ]))
+
+@router.message(Command("reprovision"))
+async def cmd_reprovision(message):
+    """Пересоздать клиента Xray (если сервер сбросил конфиг)."""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    set_user(message.from_user.id, provisioned=0)
+    ok = await provision(message.from_user.id)
+    await message.answer("Пересоздано." if ok else "Не получилось — проверьте /api/nodes.",
+                         parse_mode=ParseMode.HTML)
 
 @router.message(Command("speed"))
 async def cmd_speed(message):
@@ -540,6 +559,11 @@ async def open_client(request):
         "sub_url": url,
     })
 
+async def nodes_api(request):
+    """Готовность нод: SSH доступен, Xray активен, сколько клиентов."""
+    rows = await xray_admin.nodes_ready()
+    return web.json_response({"nodes": rows})
+
 async def speed_api(request):
     rows = await rank_nodes()
     return web.json_response({"nodes": rows})
@@ -552,7 +576,25 @@ def build_app():
     app.router.add_get("/", landing)
     app.router.add_get("/open-client", open_client)
     app.router.add_get("/api/speed", speed_api)
+    app.router.add_get("/api/nodes", nodes_api)
     return app
+
+async def cleanup_loop():
+    """Раз в час убираем с нод клиентов, у которых истёк доступ."""
+    while True:
+        try:
+            now = int(time.time())
+            with db() as c:
+                rows = c.execute("SELECT uid, uuid FROM users WHERE (sub_until>0 AND sub_until<?) OR (trial_until>0 AND trial_until<?)",
+                                 (now, now)).fetchall()
+            for r in rows:
+                ok = await xray_admin.del_client(r["uuid"])
+                if ok:
+                    set_user(r["uid"], provisioned=0)
+                    log.info("cleanup uid=%s uuid=%s", r["uid"], r["uuid"])
+        except Exception as e:
+            log.warning("cleanup error: %s", e)
+        await asyncio.sleep(3600)
 
 async def main():
     init_db()
@@ -569,6 +611,7 @@ async def main():
     bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
     dp.include_router(router)
+    asyncio.create_task(cleanup_loop())
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
