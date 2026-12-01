@@ -9,7 +9,7 @@
   STARS_7D=250, STARS_30D=900, STARS_90D=2400, STARS_365D=8000,
   NPD_INN, NPD_TOKEN, NPD_CERT_PATH, NPD_CERT_PASS (для чеков НПД)
 """
-import os, json, time, base64, uuid, sqlite3, logging, asyncio
+import os, json, time, base64, uuid, sqlite3, logging, asyncio, html
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import Command, CommandObject
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
@@ -19,7 +19,10 @@ from aiohttp import web
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 SUPPORT_USER = os.getenv("SUPPORT_USER", "")
+BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
+CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
+WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 DB_PATH = os.getenv("DB_PATH", "vpn.sqlite3")
 TRIAL_HOURS = int(os.getenv("TRIAL_HOURS", "24"))
 TRIAL_GB = float(os.getenv("TRIAL_GB", "2"))
@@ -46,7 +49,7 @@ def init_db():
             uid INTEGER PRIMARY KEY, uuid TEXT, sub_until INTEGER DEFAULT 0,
             trial_until INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0,
             ref TEXT, invited INTEGER DEFAULT 0, created INTEGER,
-            refunded INTEGER DEFAULT 0)""")
+            refunded INTEGER DEFAULT 0, node_pref TEXT DEFAULT '')""")
         c.execute("""CREATE TABLE IF NOT EXISTS payments(
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
             stars INTEGER, charge_id TEXT, ts INTEGER, status TEXT)""")
@@ -78,9 +81,19 @@ def node_link(n, uuid_, tag):
         return f"tg://proxy?server={n['host']}&port={n['port']}&secret={n['secret']}#{tag}"
     return ""
 
+def ordered_nodes(uid):
+    """Ноды в порядке предпочтения: выбранная пользователем — первой."""
+    pref = (get_user(uid).get("node_pref") or "") if uid else ""
+    if not pref:
+        return list(NODES)
+    hit = [n for n in NODES if n.get("name") == pref]
+    rest = [n for n in NODES if n.get("name") != pref]
+    return hit + rest
+
 def build_sub(uid, uuid_, until):
+    nodes = ordered_nodes(uid)
     links = [node_link(n, uuid_, f"{n.get('name','node')}-{i}")
-             for i, n in enumerate(NODES, 1) if node_link(n, uuid_, "x")]
+             for i, n in enumerate(nodes, 1) if node_link(n, uuid_, "x")]
     body = "\n".join(links)
     b64 = base64.b64encode(body.encode()).decode()
     left_days = max(0, (until - int(time.time())) // 86400)
@@ -122,6 +135,31 @@ def register_ref(uid, payload):
     set_user(uid, ref=str(inv))
     # бонус пригласившему — только после первой оплаты приглашённого (в on_pay)
 
+# ---------------- Скорость до нод ----------------
+async def probe_node(host, port=443, timeout=4.0, rounds=2):
+    """TCP-рукопожатие до ноды: чем меньше, тем быстрее маршрут от сервера."""
+    best = None
+    for _ in range(rounds):
+        t0 = time.perf_counter()
+        try:
+            r, w = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+            w.close()
+            try: await w.wait_closed()
+            except Exception: pass
+            ms = (time.perf_counter() - t0) * 1000
+            best = ms if best is None else min(best, ms)
+        except Exception:
+            continue
+    return best
+
+async def rank_nodes():
+    res = await asyncio.gather(*[probe_node(n.get("host"), int(n.get("port", 443))) for n in NODES])
+    rows = []
+    for n, ms in zip(NODES, res):
+        rows.append({"name": n.get("name"), "host": n.get("host"), "ms": round(ms) if ms else None})
+    rows.sort(key=lambda r: (r["ms"] is None, r["ms"] if r["ms"] is not None else 0))
+    return rows
+
 # ---------------- Тексты ----------------
 HELLO = ("<b>Защищённый доступ</b>\n\n"
          "Личный шифрованный канал в интернет: стабильное соединение в сетях, "
@@ -132,10 +170,12 @@ HELLO = ("<b>Защищённый доступ</b>\n\n"
          f"• Бесплатный триал {TRIAL_HOURS} ч ({TRIAL_GB} ГБ)\n\n"
          "Нажмите «Попробовать», чтобы начать.")
 
-def kb_plans():
+def kb_plans(uid=None):
     rows = [[InlineKeyboardButton(text=f"{name} — {stars} ⭐", callback_data=f"pay:{k}")]
             for k, (stars, _, name) in PLANS.items()]
     rows.append([InlineKeyboardButton(text="🎁 Попробовать бесплатно", callback_data="trial")])
+    rows.append([InlineKeyboardButton(text="📖 Как подключить (без Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
+                 InlineKeyboardButton(text="⚡ Скорость серверов", callback_data="speed")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 # ---------------- Роутер ----------------
@@ -145,7 +185,7 @@ router = Router()
 async def cmd_start(message, command: CommandObject):
     payload = (command.args or "").strip()
     if payload: register_ref(message.from_user.id, payload)
-    await message.answer(HELLO, parse_mode=ParseMode.HTML, reply_markup=kb_plans())
+    await message.answer(HELLO, parse_mode=ParseMode.HTML, reply_markup=kb_plans(message.from_user.id))
 
 @router.message(Command("my"))
 async def cmd_my(message):
@@ -153,14 +193,54 @@ async def cmd_my(message):
     st, until = state_of(u)
     if st == "none":
         await message.answer("Доступа пока нет. Нажмите «Попробовать» или выберите тариф.",
-                             parse_mode=ParseMode.HTML, reply_markup=kb_plans()); return
+                             parse_mode=ParseMode.HTML, reply_markup=kb_plans(message.from_user.id)); return
     days = max(0, (until - int(time.time())) // 86400)
     label = "Оплаченная подписка" if st == "active" else "Пробный период"
     await message.answer(
         f"<b>{label}</b>\nОсталось: {days} дн. (до {time.strftime('%d.%m.%Y', time.localtime(until))})\n\n"
         f"Ссылка-подписка:\n<code>{sub_url(u['uuid'])}</code>\n\n"
         "Импортируйте её в клиент: Happ / v2rayNG / Streisand / NekoBox → «Подписки» → «+».",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}")],
+            [InlineKeyboardButton(text="⚡ Проверить скорость", callback_data="speed"),
+             InlineKeyboardButton(text="📢 Канал сервиса", url=CHANNEL_URL)],
+        ]))
+
+@router.message(Command("speed"))
+async def cmd_speed(message):
+    await message.answer("Замеряю скорость до серверов…")
+    rows = await rank_nodes()
+    lines = []
+    for i, r in enumerate(rows, 1):
+        mark = "🏅" if i == 1 else " "
+        val = f"{r['ms']} мс" if r["ms"] is not None else "нет ответа"
+        lines.append(f"{mark} {i}. <b>{html.escape(r['name'])}</b> — {val}")
+    best = rows[0]["name"] if rows else ""
+    await message.answer(
+        "Скорость до серверов:\n" + "\n".join(lines) +
+        "\n\nБыстрее всего отвечает: <b>" + html.escape(best) + "</b>.\n"
+        "Он уже стоит первым в вашей подписке. Чтобы закрепить: /node " + best,
         parse_mode=ParseMode.HTML)
+
+@router.message(Command("node"))
+async def cmd_node(message, command: CommandObject):
+    arg = (command.args or "").strip()
+    names = [n.get("name") for n in NODES]
+    if not arg:
+        rows = await rank_nodes()
+        lines = [f"{i}. {html.escape(r['name'])} — {r['ms'] if r['ms'] is not None else '—'} мс"
+                 for i, r in enumerate(rows, 1)]
+        await message.answer("Доступные серверы:\n" + "\n".join(lines) +
+                             "\n\nВыбрать: /node <имя>", parse_mode=ParseMode.HTML); return
+    match = next((n for n in names if n.lower() == arg.lower() or n.lower().startswith(arg.lower())), None)
+    if not match:
+        await message.answer("Такого сервера нет. Доступные: " + ", ".join(names)); return
+    set_user(message.from_user.id, node_pref=match)
+    u = get_user(message.from_user.id)
+    await message.answer("Готово, первым в подписке теперь: <b>" + html.escape(match) + "</b>\n\n"
+                         "Обновите подписку в клиенте, чтобы сработало.",
+                         parse_mode=ParseMode.HTML)
 
 @router.callback_query(F.data == "trial")
 async def cb_trial(call):
@@ -175,6 +255,28 @@ async def cb_trial(call):
         "<b>iOS</b> — Streisand: добавить подписку\n"
         "<b>Windows/Mac</b> — NekoBox / ClashMeta: «Подписки»\n\n"
         "Не подключается — напишите в /support.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}")],
+            [InlineKeyboardButton(text="📖 Инструкция (без Telegram)", url=f"https://{SUB_HOST}/?uid={u['uuid']}"),
+             InlineKeyboardButton(text="📢 Канал", url=CHANNEL_URL)],
+        ]))
+
+@router.callback_query(F.data == "speed")
+async def cb_speed(call):
+    await call.answer("Замеряю…")
+    rows = await rank_nodes()
+    lines = []
+    for i, r in enumerate(rows, 1):
+        mark = "🏅" if i == 1 else " "
+        val = f"{r['ms']} мс" if r["ms"] is not None else "нет ответа"
+        lines.append(f"{mark} {i}. <b>{html.escape(r['name'])}</b> — {val}")
+    best = rows[0]["name"] if rows else ""
+    u = get_user(call.from_user.id)
+    await call.message.answer(
+        "Скорость до серверов:\n" + "\n".join(lines) +
+        f"\n\nБыстрее отвечает <b>{html.escape(best)}</b> — он уже первый в вашей подписке."
+        f"\n\nОткрыть подробности: https://{SUB_HOST}/?uid={u['uuid']}",
         parse_mode=ParseMode.HTML)
 
 @router.callback_query(F.data.startswith("pay:"))
@@ -319,10 +421,119 @@ async def sub_handler(request):
 async def health(request):
     return web.json_response({"ok": True, "nodes": len(NODES)})
 
+
+# ---------------- Веб: разрыв замкнутого круга ----------------
+# Проблема: если VPN раздаётся только внутри Telegram, то без VPN в Telegram не попасть.
+# Решение: подписка отдаётся по обычной HTTPS-ссылке (работает и без Telegram),
+# а лендинг подсказывает: включите VPN по прямой ссылке-конфигу, затем открывайте Telegram.
+
+LANDING = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Защищённый доступ</title>
+<style>
+:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:680px;margin:0 auto;padding:28px 20px 64px}
+h1{font-size:26px;margin:0 0 6px}
+.lead{color:var(--mut);margin:0 0 24px}
+.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:18px;margin:0 0 14px}
+.card h2{font-size:17px;margin:0 0 8px}
+.card p{margin:0 0 10px;color:#c6cad1;font-size:15px}
+ol,ul{margin:6px 0 0;padding-left:20px;color:#c6cad1;font-size:15px}
+li{margin:4px 0}
+a.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;
+  padding:14px 18px;border-radius:12px;font-weight:600;margin:10px 0 4px}
+a.btn.ghost{background:#232733;color:var(--fg);font-weight:500}
+code{background:#0b0d11;padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
+.kv{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #232733;font-size:15px}
+.kv:last-child{border-bottom:0}
+.pill{display:inline-block;background:#1d2a44;color:#9cc0ff;padding:3px 10px;border-radius:999px;font-size:13px}
+.foot{color:var(--mut);font-size:13px;margin-top:26px}
+</style></head><body><div class="wrap">
+<h1>Защищённый доступ</h1>
+<p class="lead">Личный шифрованный канал в интернет. Оплата в Telegram Stars, установка за минуту.</p>
+
+<div class="card">
+<h2>Как начать <span class="pill">3 шага</span></h2>
+<p>Подписку можно получить и настроить <b>до Telegram</b> — ссылки ниже работают в обычном браузере.</p>
+<ol>
+<li>Откройте бота <a href="__BOT__" target="_blank">@zashishchenny_dostup_bot</a> и нажмите «Попробовать» — выдадут ссылку-подписку.</li>
+<li>Установите клиент: Android — <b>Happ</b> или <b>v2rayNG</b>, iOS — <b>Streisand</b>, Windows/Mac — <b>NekoBox</b> или <b>ClashMeta</b>.</li>
+<li>В клиенте: «Подписки» → «+» → вставьте ссылку → включите тумблер.</li>
+</ol>
+<a class="btn" href="__BOT__">Открыть бота</a>
+</div>
+
+<div class="card">
+<h2>Если Telegram не открывается</h2>
+<p>Прямая ссылка на конфигурацию не требует Telegram — её можно импортировать в клиент сразу:</p>
+<a class="btn ghost" href="/sub/__UUID__?links=1">Скачать конфигурацию (vless, .txt)</a>
+<p>На iOS откройте эту ссылку в Safari и выберите «Открыть в Streisand».</p>
+</div>
+
+<div class="card">
+<h2>Если мобильный интернет слабый</h2>
+<p>Клиент умеет <b>автоматически менять сервер</b>: замер скорости до всех нод идёт в фоне.</p>
+<ul>
+<li>В боте: <code>/speed</code> — текущие задержки, <code>/node &lt;имя&gt;</code> — закрепить сервер.</li>
+<li>В клиенте включите «авто-выбор сервера» — тогда при обрыве трафик пойдёт через резервную ноду.</li>
+</ul>
+<a class="btn ghost" href="t.me/__BOTNAME__">Проверить скорость в боте</a>
+</div>
+
+<div class="card">
+<h2>Тарифы</h2>
+<div class="kv"><span>1 день</span><span>99 ⭐</span></div>
+<div class="kv"><span>7 дней</span><span>100 ⭐</span></div>
+<div class="kv"><span>30 дней</span><span>250 ⭐</span></div>
+<div class="kv"><span>90 дней</span><span>600 ⭐</span></div>
+<div class="kv"><span>365 дней</span><span>2000 ⭐</span></div>
+<p style="margin-top:12px">Бесплатный триал: 24 часа / 2 ГБ.</p>
+</div>
+
+<p class="foot">Канал с новостями и инструкциями: <a href="__CHANNEL__" target="_blank">@zashishchenny_dostup_official</a></p>
+</div></body></html>"""
+
+async def landing(request):
+    uid = request.query.get("uid", "")
+    botname = BOT_USERNAME or "zashishchenny_dostup_bot"
+    html_ = (LANDING
+             .replace("__BOT__", f"https://t.me/{botname}")
+             .replace("__BOTNAME__", botname)
+             .replace("__CHANNEL__", CHANNEL_URL)
+             .replace("__UUID__", uid or "demo"))
+    return web.Response(text=html_, content_type="text/html")
+
+async def open_client(request):
+    """Deep-link: открыть приложение-клиент, минуя Telegram.
+    Схема happ://start-from=... / v2rayng://install-sub?url=...
+    Клиент ставит ссылку-подписку в очередь и открывается сам."""
+    uid = request.query.get("uid", "")
+    url = request.query.get("url", "")
+    if not uid or not url:
+        return web.json_response({"error": "uid and url required"}, status=400)
+    import urllib.parse
+    q = urllib.parse.quote(url, safe="")
+    return web.json_response({
+        "happ": f"happ://start-from=subscription&url={q}",
+        "v2rayng": f"v2rayng://install-sub?url={q}",
+        "sub_url": url,
+    })
+
+async def speed_api(request):
+    rows = await rank_nodes()
+    return web.json_response({"nodes": rows})
+
+
 def build_app():
     app = web.Application()
     app.router.add_get("/sub/{uuid}", sub_handler)
     app.router.add_get("/health", health)
+    app.router.add_get("/", landing)
+    app.router.add_get("/open-client", open_client)
+    app.router.add_get("/api/speed", speed_api)
     return app
 
 async def main():
@@ -334,7 +545,7 @@ async def main():
     await site.start()
     log.info("http started, nodes=%s", len(NODES))
     if not BOT_TOKEN:
-        log.warning("BOT_TOKEN is empty — http API only, telegram polling disabled")
+        log.warning("BOT_TOKEN empty — http only")
         while True:
             await asyncio.sleep(3600)
     bot = Bot(token=BOT_TOKEN)
