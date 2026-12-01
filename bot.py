@@ -25,6 +25,9 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 DB_PATH = os.getenv("DB_PATH", "vpn.sqlite3")
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
+SUPPORT_USER = os.getenv("SUPPORT_USER", "")
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 MAP_PATH = os.getenv("XRAY_MAP_PATH", "xray_clients.json")
 TRIAL_HOURS = int(os.getenv("TRIAL_HOURS", "24"))
 TRIAL_GB = float(os.getenv("TRIAL_GB", "2"))
@@ -86,16 +89,24 @@ def set_user(uid, **kw):
 
 # ---------------- Подписка ----------------
 def node_link(n, uuid_, tag):
-    if n["type"] == "reality":
-        q = (f"encryption=none&security=reality&sni={n['sni']}&fp=chrome"
-             f"&pbk={n['pbk']}&sid={n['sid']}&type=tcp&flow=xtls-rprx-vision")
-        return f"vless://{uuid_}@{n['host']}:{n['port']}?{q}#{tag}"
-    if n["type"] == "xhttp":
-        q = f"security=tls&type=xhttp&path={n.get('path','/ray')}&host={n['sni']}&mode=auto#{tag}"
-        return f"vless://{uuid_}@{n['host']}:{n['port']}?{q}"
-    if n["type"] == "mtproto":
-        return f"tg://proxy?server={n['host']}&port={n['port']}&secret={n['secret']}#{tag}"
+    """Ссылка на ноду. Отсутствующие поля не должны ронять выдачу подписки."""
+    ntype = n.get("type", "reality")
+    host = n.get("host", "")
+    port = n.get("port", 443)
+    if not host:
+        return ""
+    if ntype == "reality":
+        q = (f"encryption=none&security=reality&sni={n.get('sni','')}&fp=chrome"
+             f"&pbk={n.get('pbk','')}&sid={n.get('sid','')}&type=tcp&flow=xtls-rprx-vision")
+        return f"vless://{uuid_}@{host}:{port}?{q}#{tag}"
+    if ntype == "xhttp":
+        q = (f"security=tls&type=xhttp&path={n.get('path','/ray')}"
+             f"&host={n.get('sni','')}&mode=auto")
+        return f"vless://{uuid_}@{host}:{port}?{q}#{tag}"
+    if ntype == "mtproto":
+        return f"tg://proxy?server={host}&port={port}&secret={n.get('secret','')}#{tag}"
     return ""
+
 
 def ordered_nodes(uid):
     """Ноды в порядке предпочтения: выбранная пользователем — первой."""
@@ -108,8 +119,11 @@ def ordered_nodes(uid):
 
 def build_sub(uid, uuid_, until):
     nodes = ordered_nodes(uid)
-    links = [node_link(n, uuid_, f"{n.get('name','node')}-{i}")
-             for i, n in enumerate(nodes, 1) if node_link(n, uuid_, "x")]
+    links = []
+    for i, n in enumerate(nodes, 1):
+        link = node_link(n, uuid_, f"{n.get('name','node')}-{i}")
+        if link:
+            links.append(link)
     body = "\n".join(links)
     b64 = base64.b64encode(body.encode()).decode()
     left_days = max(0, (until - int(time.time())) // 86400)
@@ -117,6 +131,7 @@ def build_sub(uid, uuid_, until):
     info = ("profile-title=" + base64.b64encode("Zashishchennyj dostup".encode()).decode() +
             f"\nsubscription-userinfo: upload=0; download=0; total={total}; expire={until}")
     return b64, info, links
+
 
 def sub_url(uuid_):
     return f"https://{SUB_HOST}/sub/{uuid_}"
