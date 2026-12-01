@@ -15,10 +15,10 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice
 from aiogram.enums import ParseMode
 from aiohttp import web
+import xray_admin
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
-ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
-SUPPORT_USER = os.getenv("SUPPORT_USER", "")
+
 BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
@@ -49,7 +49,7 @@ def init_db():
             uid INTEGER PRIMARY KEY, uuid TEXT, sub_until INTEGER DEFAULT 0,
             trial_until INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0,
             ref TEXT, invited INTEGER DEFAULT 0, created INTEGER,
-            refunded INTEGER DEFAULT 0, node_pref TEXT DEFAULT '')""")
+            refunded INTEGER DEFAULT 0, node_pref TEXT DEFAULT '', provisioned INTEGER DEFAULT 0)""")
         c.execute("""CREATE TABLE IF NOT EXISTS payments(
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
             stars INTEGER, charge_id TEXT, ts INTEGER, status TEXT)""")
@@ -118,6 +118,19 @@ def grant_days(uid, days):
     until = base + days * 86400
     set_user(uid, sub_until=until)
     return until
+
+async def provision(uid):
+    """Создать клиента Xray на нодах для пользователя. UUID = его личный uuid."""
+    u = get_user(uid)
+    uuid_ = u["uuid"]
+    if u.get("provisioned") and xray_admin.client_exists(uuid_):
+        return True
+    ok = await xray_admin.add_client(uuid_)
+    if ok:
+        set_user(uid, provisioned=1)
+    else:
+        log.error("provision failed uid=%s", uid)
+    return ok
 
 def start_trial(uid):
     u = get_user(uid)
@@ -249,6 +262,9 @@ async def cb_trial(call):
         await call.answer("Триал уже использован.", show_alert=True); return
     u = get_user(call.from_user.id)
     await call.answer("Триал активирован", show_alert=True)
+    if not await provision(call.from_user.id):
+        await call.message.answer("⚠️ Не удалось завести подключение на сервере — попробуйте ещё раз через минуту "
+                                  "или напишите в /support.")
     await call.message.answer(
         "Готово! Подписка:\n<code>" + sub_url(u["uuid"]) + "</code>\n\n"
         "<b>Android</b> — Happ или v2rayNG: «Подписки» → «+» → вставить ссылку\n"
@@ -312,6 +328,8 @@ async def on_pay(message, bot: Bot):
         c.execute("INSERT INTO payments(uid,plan,stars,charge_id,ts,status) VALUES(?,?,?,?,?,?)",
                   (message.from_user.id, plan, sp.total_amount,
                    sp.telegram_payment_charge_id, int(time.time()), "paid"))
+    if not await provision(message.from_user.id):
+        log.error("provision after payment failed uid=%s", message.from_user.id)
     u = get_user(message.from_user.id)
     if u.get("ref"):
         try:
