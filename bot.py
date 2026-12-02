@@ -42,6 +42,9 @@ PLANS = {
     "365d": (int(os.getenv("STARS_365D", "2000")),365, "365 дней"),
 }
 NODES_OVERRIDE_PATH = os.getenv("NODES_OVERRIDE_PATH", "/data/nodes_override.json")
+ROUTE_HEALTH = {"updated": 0, "rows": {}, "checks": 0}
+ROUTE_PROBE_INTERVAL = int(os.getenv("ROUTE_PROBE_INTERVAL", "120"))
+
 
 
 def _load_nodes():
@@ -140,13 +143,30 @@ def node_link(n, uuid_, tag):
 
 
 def ordered_nodes(uid):
-    """Ноды в порядке предпочтения: выбранная пользователем — первой."""
+    """Live routes first, then fallbacks; alternate hosts/transports/ports.
+
+    The server cannot see filtering inside a subscriber's mobile network, so we
+    never remove reserve routes permanently. A dead route only moves to the end.
+    """
+    nodes = list(_load_nodes())
+    health = ROUTE_HEALTH.get("rows") or {}
     pref = (get_user(uid).get("node_pref") or "") if uid else ""
-    if not pref:
-        return list(_load_nodes())
-    hit = [n for n in _load_nodes() if n.get("name") == pref]
-    rest = [n for n in _load_nodes() if n.get("name") != pref]
-    return hit + rest
+    def score(n):
+        row = health.get(n.get("name"), {})
+        alive = row.get("ok")
+        # Unknown is safer than confirmed dead. XHTTP is kept high as a transport fallback.
+        dead = 1 if alive is False else 0
+        preferred = 0 if pref and n.get("name") == pref and not dead else 1
+        transport = {"reality": 0, "xhttp": 1, "mtproto": 2}.get(n.get("type"), 3)
+        latency = row.get("ms") if row.get("ms") is not None else 9999
+        return (dead, preferred, transport, latency)
+    ranked = sorted(nodes, key=score)
+    # Interleave host/transport groups so adjacent fallbacks don't share one failure mode.
+    out=[]; pool=ranked[:]; last=None
+    while pool:
+        pick=next((i for i,n in enumerate(pool) if (n.get("host"),n.get("type"))!=last),0)
+        n=pool.pop(pick);out.append(n);last=(n.get("host"),n.get("type"))
+    return out
 
 def build_sub(uid, uuid_, until):
     nodes = ordered_nodes(uid)
@@ -615,12 +635,17 @@ async def sub_handler(request):
         "Profile-Title": base64.b64encode("Zashishchennyj dostup".encode()).decode(),
         "Subscription-Userinfo": info.split("subscription-userinfo: ")[1],
         "Content-Disposition": 'attachment; filename="subscription.txt"',
+        "Profile-Update-Interval": "2",
+        "Cache-Control": "no-store, max-age=0",
     })
 
 async def health(request):
     return web.json_response({"ok": True, "nodes": len(_load_nodes()),
                               "db_path": DB_PATH, "map_path": MAP_PATH,
-                              "cleanup": CLEANUP_STATE, "watch": WATCH_STATE})
+                              "cleanup": CLEANUP_STATE, "watch": WATCH_STATE,
+        "routes": {"updated": ROUTE_HEALTH.get("updated"), "checks": ROUTE_HEALTH.get("checks"),
+                   "live": sum(1 for x in (ROUTE_HEALTH.get("rows") or {}).values() if x.get("ok")),
+                   "total": len(ROUTE_HEALTH.get("rows") or {})}})
 
 
 # ---------------- Веб: разрыв замкнутого круга ----------------
@@ -732,8 +757,8 @@ code{background:#0b0d11;padding:4px 8px;border-radius:6px;font-size:13px;word-br
 hr{border:0;border-top:1px solid #232733;margin:16px 0}
 .store{display:inline-block;margin:4px 8px 4px 0;background:#232733;color:var(--fg);text-decoration:none;padding:9px 14px;border-radius:10px;font-size:14px}
 </style></head><body><div class="wrap">
-<h1>Подключение в одно нажатие</h1>
-<p class="lead">Ничего копировать и вставлять не нужно. Нажмите кнопку &mdash; приложение само подхватит подписку.</p>
+<h1>Сначала приложение — потом интернет</h1>
+<p class="lead">Установите отдельный VPN-клиент, импортируйте подписку и включите VPN. После этого открывайте Telegram, YouTube, WhatsApp и другие приложения.</p>
 
 <div class="card">
 <h2>1. Установите клиент</h2>
@@ -742,7 +767,7 @@ hr{border:0;border-top:1px solid #232733;margin:16px 0}
 </div>
 
 <div class="card">
-<h2>2. Нажмите кнопку</h2>
+<h2>2. Импортируйте подписку</h2>
 <p>Подписка откроется в приложении уже с нашим сервером. Останется подтвердить подключение.</p>
 <a class="btn ok" id="tap" href="#">Подключить</a>
 <a class="btn ghost" id="alt" href="#">Другой клиент / вставить вручную</a>
@@ -761,7 +786,7 @@ hr{border:0;border-top:1px solid #232733;margin:16px 0}
 <ol class="steps">
 <li>Включите VPN в приложении и дождитесь соединения.</li>
 <li>Только после этого открывайте Telegram &mdash; так снимается &laquo;замкнутый круг&raquo;, когда без VPN Telegram не грузится.</li>
-<li>Если маршрут не отвечает, приложение переключится на резервный сервер сам.</li>
+<li>В подписке есть разные серверы, порты и протоколы. Если один маршрут ограничен сетью, выберите следующий доступный в клиенте.</li>
 </ol>
 <hr>
 <p class="note">Состояние серверов и задержку можно проверить командой /status в боте. Оплата &mdash; Telegram Stars, без банковских карт.</p>
@@ -793,7 +818,7 @@ var others=links.filter(function(x){return x!==primary;});
 var tap=document.getElementById("tap");
 tap.href=primary.scheme;
 tap.textContent="Подключить в "+primary.n;
-document.getElementById("hint").textContent=isIOS?"На iPhone откроется приложение, i спросит подтверждение.":(isAndroid?"На Android откроется приложение с готовой подпиской.":"Откроется приложение по умолчанию.");
+document.getElementById("hint").textContent=isIOS?"На iPhone откроется приложение и спросит подтверждение.":(isAndroid?"На Android откроется приложение с готовой подпиской.":"Откроется приложение по умолчанию.");
 var st=document.getElementById("stores");
 var seen={};
 cands.concat(others).forEach(function(x){
@@ -1288,6 +1313,7 @@ def build_app():
     app = web.Application(middlewares=[error_mw])
     app.router.add_get("/sub/{uuid}", sub_handler)
     app.router.add_get("/health", health)
+    app.router.add_get("/status", status_page)
     app.router.add_get("/", landing)
     app.router.add_get("/open-client", open_client)
     app.router.add_get("/api/speed", speed_api)
@@ -1358,6 +1384,33 @@ async def cleanup_loop():
             log.warning("cleanup error: %s", e)
         await asyncio.sleep(3600)
 
+
+# ---------------- Живой failover маршрутов ----------------
+async def refresh_route_health():
+    nodes=list(_load_nodes())
+    vals=await asyncio.gather(*[probe_node(n.get("host"), int(n.get("port",443)), timeout=3.0, rounds=2) for n in nodes])
+    rows={}
+    for n,ms in zip(nodes,vals):
+        rows[n.get("name") or n.get("host")]={"ok": ms is not None, "ms": round(ms) if ms is not None else None,
+            "host": n.get("host"), "port": n.get("port",443), "type": n.get("type","reality")}
+    ROUTE_HEALTH.update({"updated":int(time.time()),"rows":rows,"checks":ROUTE_HEALTH.get("checks",0)+1})
+    return rows
+
+async def route_health_loop():
+    while True:
+        try: await refresh_route_health()
+        except Exception as e: log.warning("route health: %s",e)
+        await asyncio.sleep(ROUTE_PROBE_INTERVAL)
+
+async def status_page(request):
+    if not ROUTE_HEALTH.get("rows"):
+        await refresh_route_health()
+    rows=list((ROUTE_HEALTH.get("rows") or {}).values())
+    live=sum(1 for x in rows if x.get("ok"))
+    by_type={}
+    for x in rows: by_type[x.get("type")]=by_type.get(x.get("type"),0)+(1 if x.get("ok") else 0)
+    return web.json_response({"ok":live>0,"routes_live":live,"routes_total":len(rows),"transports_live":by_type,
+        "updated":ROUTE_HEALTH.get("updated"),"checks":ROUTE_HEALTH.get("checks")})
 
 # ---------------- Мониторинг ----------------
 WATCH_HOST = os.getenv("WATCH_HOST", "")     # host, который пингуем (пусто = self)
@@ -1454,6 +1507,7 @@ async def main():
     dp.include_router(router)
     asyncio.create_task(cleanup_loop())
     asyncio.create_task(watch_loop())
+    asyncio.create_task(route_health_loop())
     asyncio.create_task(setup_webapp(bot))
     await dp.start_polling(bot)
 
