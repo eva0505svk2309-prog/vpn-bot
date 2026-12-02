@@ -29,6 +29,9 @@ CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_offici
 CHANNEL_ID = os.getenv("CHANNEL_ID", "-1006013074776")
 # Каналы, подписка на которые считается бонусом (второй — личный канал сервиса).
 CHANNEL_IDS = [c.strip() for c in os.getenv("CHANNEL_IDS", CHANNEL_ID + ",-1005971019585").split(",") if c.strip()]
+
+# Глобальный экземпляр бота: используется и в хендлерах, и в веб-эндпоинтах.
+bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 DB_PATH = os.getenv("DB_PATH", "vpn.sqlite3")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
@@ -1342,6 +1345,9 @@ async def member_check_api(request):
         return web.json_response({"error": "bad uid"}, status=400)
     if uid <= 0:
         return web.json_response({"error": "bad uid"}, status=400)
+    global bot
+    if bot is None and BOT_TOKEN:
+        bot = Bot(token=BOT_TOKEN)
     result = {"ok": True, "uid": uid, "subscribed": False, "channels": {}}
     for cid in CHANNEL_IDS:
         try:
@@ -1590,7 +1596,6 @@ async def main():
         log.warning("BOT_TOKEN empty — http only")
         while True:
             await asyncio.sleep(3600)
-    bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
     dp.include_router(router)
     asyncio.create_task(cleanup_loop())
