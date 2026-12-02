@@ -13,7 +13,8 @@ import os, json, time, base64, uuid, sqlite3, logging, asyncio, html
 import traceback
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import Command, CommandObject
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice, WebAppInfo
+from aiogram.types import (InlineKeyboardMarkup, InlineKeyboardButton, LabeledPrice,
+                          WebAppInfo, BotCommand, MenuButtonWebApp)
 from aiogram.enums import ParseMode
 from aiohttp import web
 import aiohttp as aiohttp_session
@@ -1472,20 +1473,24 @@ async def setup_webapp(bot: Bot):
     """Регистрируем Mini App: кнопка меню и команда /app открывают тарифы."""
     url = f"https://{SUB_HOST}/app"
     try:
-        await bot.set_chat_menu_button(menu_button=WebAppInfo(url=url))
+        await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Тарифы", web_app=WebAppInfo(url=url)))
+        log.info("menu button set: %s", url)
     except Exception as e:
         log.warning("menu button failed: %s", e)
+    cmds = [
+        BotCommand(command="start", description="Попробовать"),
+        BotCommand(command="app", description="Тарифы и оплата"),
+        BotCommand(command="my", description="Моя подписка"),
+        BotCommand(command="speed", description="Замерить скорость"),
+        BotCommand(command="node", description="Выбрать сервер"),
+        BotCommand(command="status", description="Статус серверов"),
+        BotCommand(command="ref", description="Пригласить друга"),
+        BotCommand(command="faq", description="Вопросы"),
+        BotCommand(command="support", description="Поддержка"),
+    ]
     try:
-        await bot.set_my_commands([
-            Command("start", "Попробовать"),
-            Command("app", "Тарифы и оплата"),
-            Command("my", "Моя подписка"),
-            Command("speed", "Замерить скорость"),
-            Command("node", "Выбрать сервер"),
-            Command("ref", "Пригласить друга"),
-            Command("faq", "Вопросы"),
-            Command("support", "Поддержка"),
-        ])
+        await bot.set_my_commands(cmds)
+        log.info("bot commands registered: %s", [c.command for c in cmds])
     except Exception as e:
         log.warning("set commands failed: %s", e)
 
