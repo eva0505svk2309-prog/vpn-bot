@@ -873,8 +873,8 @@ async def purge_api(request):
     """Удалить запись пользователя и его клиента с нод (ops, для чистки тестовых)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
-    uid = int(request.query.get("uid", "0"))
-    if uid <= 0:
+    uid = int(request.query.get("uid", "-1"))
+    if uid < 0:
         return web.json_response({"error": "uid required"}, status=403)
     u = get_user(uid)
     removed = False
@@ -1088,6 +1088,17 @@ async def cleanup_once():
             "AND (sub_until<=0 OR sub_until<?) AND (trial_until<=0 OR trial_until<?)",
             (now, now)).fetchall()
     CLEANUP_STATE["checked"] = len(rows)
+    # сироты: клиенты на нодах, которых больше нет в БД (тесты, ручные удаления)
+    try:
+        with db() as c:
+            live = {r["uuid"] for r in c.execute("SELECT uuid FROM users WHERE uuid!='' AND (sub_until>? OR trial_until>?)", (now, now)).fetchall()}
+        for uuid_ in list(xray_admin._load_map().keys()):
+            if uuid_ not in live:
+                if await xray_admin.del_client(uuid_):
+                    CLEANUP_STATE["removed"] += 1
+                    log.info("orphan client removed uuid=%s", uuid_)
+    except Exception as e:
+        log.warning("orphan sweep failed: %s", e)
     for r in rows:
         ok = await xray_admin.del_client(r["uuid"])
         if ok:
