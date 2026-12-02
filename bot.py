@@ -25,6 +25,8 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
+# ID канала для публикации инструкций. Значение по умолчанию — официальный канал.
+CHANNEL_ID = os.getenv("CHANNEL_ID", "-1006013074776")
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 DB_PATH = os.getenv("DB_PATH", "vpn.sqlite3")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
@@ -540,6 +542,21 @@ async def on_pay(message, bot: Bot):
         f"Оплачено! Доступ до <b>{time.strftime('%d.%m.%Y', time.localtime(until))}</b>.\n\n"
         f"Подписка:\n<code>{sub_url(u['uuid'])}</code>",
         parse_mode=ParseMode.HTML)
+
+@router.message(Command("post"))
+async def cmd_post(message):
+    """Админ: опубликовать текст в канал сервиса. /post <текст>"""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("Формат: /post <текст>"); return
+    try:
+        await bot.send_message(int(CHANNEL_ID), parts[1], parse_mode=ParseMode.HTML,
+                               disable_web_page_preview=True)
+        await message.answer("Опубликовано в канале.")
+    except Exception as e:
+        await message.answer(f"Не удалось опубликовать: {e}")
 
 @router.message(Command("support"))
 async def cmd_support(message):
@@ -1469,6 +1486,37 @@ async def watch_loop():
 
 
 # ---------------- Mini App: подключение к Telegram ----------------
+GUIDE_HTML = ("<b>🛡 Защищённый доступ: как подключиться за минуту</b>\n\n"
+"If Telegram, YouTube or WhatsApp не грузятся — это решаемо. Порядок простой:\n\n"
+"1️⃣ Установите отдельный VPN-клиент: Happ или v2rayNG на Android, Streisand или V2Box на iPhone.\n"
+"2️⃣ Импортируйте подписку и включите VPN.\n"
+"3️⃣ Только после этого открывайте Telegram, YouTube, WhatsApp — трафик пойдёт через защищённый канал.\n\n"
+"В подписке 7 маршрутов: несколько серверов, разные порты и протоколы (Reality, XHTTP, MTProto). "
+"Если один маршрут ограничен вашей сетью — переключитесь на следующий в клиенте, это займёт секунду.\n\n"
+"Подписка обновляется автоматически каждые 2 часа. Оплата — Telegram Stars, без банковских карт.\n\n"
+"Страница подключения: https://vpn-bot-production-8de0ead2.up.railway.app/open-client")
+
+async def publish_guide_once(bot: Bot):
+    """Публикует инструкцию подключения в канал один раз (отметка в БД)."""
+    try:
+        with db() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
+            row = c.execute("SELECT v FROM meta WHERE k=?").fetchone()
+            if row:
+                return
+    except Exception as e:
+        log.warning("guide meta check failed: %s", e)
+        return
+    try:
+        await bot.send_message(int(CHANNEL_ID), GUIDE_HTML, parse_mode=ParseMode.HTML,
+                               disable_web_page_preview=True)
+        with db() as c:
+            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+                      ("guide_published", str(int(time.time()))))
+        log.info("guide published to channel %s", CHANNEL_ID)
+    except Exception as e:
+        log.warning("guide publish failed: %s", e)
+
 async def setup_webapp(bot: Bot):
     """Регистрируем Mini App: кнопка меню и команда /app открывают тарифы."""
     url = f"https://{SUB_HOST}/app"
@@ -1484,6 +1532,7 @@ async def setup_webapp(bot: Bot):
         BotCommand(command="speed", description="Замерить скорость"),
         BotCommand(command="node", description="Выбрать сервер"),
         BotCommand(command="status", description="Статус серверов"),
+        BotCommand(command="post", description="Опубликовать в канал"),
         BotCommand(command="ref", description="Пригласить друга"),
         BotCommand(command="faq", description="Вопросы"),
         BotCommand(command="support", description="Поддержка"),
@@ -1514,6 +1563,7 @@ async def main():
     asyncio.create_task(watch_loop())
     asyncio.create_task(route_health_loop())
     asyncio.create_task(setup_webapp(bot))
+    asyncio.create_task(publish_guide_once(bot))
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
