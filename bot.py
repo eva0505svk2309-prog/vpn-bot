@@ -312,6 +312,27 @@ async def cmd_payments(message, bot: Bot):
         .format(paid["n"], paid["s"], ref["n"], ref["s"], usr["n"], act["n"]),
         parse_mode=ParseMode.HTML)
 
+@router.message(Command("boost"))
+async def cmd_boost(message, bot: Bot):
+    """Режим стабильного подключения: короткая инструкция + состояние маршрутов."""
+    rows = await rank_nodes()
+    alive = [r for r in rows if r.get("ms") is not None]
+    if alive:
+        head = "Ближайший маршрут: <b>{}</b> — {} мс".format(html.escape(alive[0]["name"]), alive[0]["ms"])
+        if len(alive) > 1:
+            head += "\nРезерв: <b>{}</b> — {} мс".format(html.escape(alive[1]["name"]), alive[1]["ms"])
+    else:
+        head = "Маршруты временно не отвечают на замер — это не значит, что сервис упал."
+    await message.answer(
+        "<b>Стабильное подключение</b>\n\n"
+        "1. Добавьте подписку в VPN-клиент (один раз).\n"
+        "2. При плохой мобильной сети сначала включите VPN-клиент.\n"
+        "3. Дождитесь подключения и только потом открывайте Telegram.\n\n"
+        + head +
+        "\n\nЕсли Telegram не открывается — импортируйте конфиг по прямой HTTPS-ссылке:\n<code>{}</code>"
+        .format(sub_url(get_user(message.from_user.id)["uuid"])),
+        parse_mode=ParseMode.HTML)
+
 @router.message(Command("node"))
 async def cmd_node(message, command: CommandObject):
     arg = (command.args or "").strip()
@@ -847,6 +868,27 @@ async def restore_api(request):
                               "provisioned": u.get("provisioned")})
 
 
+
+async def purge_api(request):
+    """Удалить запись пользователя и его клиента с нод (ops, для чистки тестовых)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    uid = int(request.query.get("uid", "0"))
+    if uid <= 0:
+        return web.json_response({"error": "uid required"}, status=403)
+    u = get_user(uid)
+    removed = False
+    if u.get("uuid"):
+        try:
+            removed = await xray_admin.del_client(u["uuid"])
+        except Exception as e:
+            log.error("purge del_client failed: %s", traceback.format_exc())
+    with db() as c:
+        c.execute("DELETE FROM users WHERE uid=?", (uid,))
+        c.execute("DELETE FROM payments WHERE uid=?", (uid,))
+    return web.json_response({"uid": uid, "deleted": True, "client_removed": removed})
+
+
 async def payments_api(request):
     """Статистика платежей и состояние клиентов (ops)."""
     if not admin_ok(request):
@@ -1028,6 +1070,7 @@ def build_app():
     app.router.add_get("/api/restore", restore_api)
     app.router.add_get("/api/db", db_api)
     app.router.add_get("/api/payments", payments_api)
+    app.router.add_get("/api/purge", purge_api)
     app.router.add_get("/api/refund", refund_api)
     return app
 
