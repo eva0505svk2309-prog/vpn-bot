@@ -725,6 +725,22 @@ async def health(request):
                    "total": len(ROUTE_HEALTH.get("rows") or {})}})
 
 
+def plan_of(uid):
+    """Текущий тариф: последняя оплата, иначе пробный."""
+    with db() as c:
+        r = c.execute("SELECT plan FROM payments WHERE uid=? AND status='paid' ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
+        if r and r["plan"]:
+            return str(r["plan"])
+        r2 = c.execute("SELECT plan FROM invoices WHERE uid=? ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
+        if r2 and r2["plan"]:
+            return str(r2["plan"])
+    return "trial"
+
+def route_ping(name):
+    h = ROUTE_HEALTH.get("rows") or {}
+    row = h.get(name) or {}
+    return row.get("ms") or 0
+
 # ---------------- Привязка устройств (для своего клиента) ----------------
 def device_token(uid):
     """Возвращает (создаёт) токен устройства пользователя."""
@@ -1466,7 +1482,22 @@ async def client_config_api(request):
     if not cfg:
         return web.json_response({"ok": False, "error": "no route"}, status=503)
     return web.json_response({"ok": True, "config": cfg, "server": server,
-                              "until": until, "uid": uid})
+                              "until": until, "uid": uid,
+                              "days": max(0, (until - int(time.time())) // 86400),
+                              "plan": plan_of(uid),
+                              "ping": route_ping(server),
+                              "device": token})
+
+async def payments_history_api(request):
+    """GET /api/payments/history?device=<token> — история платежей пользователя."""
+    token = request.query.get("device", "").strip()
+    uid = uid_by_device(token)
+    if not uid:
+        return web.json_response({"ok": False, "error": "unknown device"}, status=404)
+    with db() as c:
+        rows = c.execute("SELECT plan, stars, ts, status FROM payments WHERE uid=? ORDER BY id DESC LIMIT 50", (uid,)).fetchall()
+    out = [{"plan": r["plan"], "stars": r["stars"], "ts": r["ts"], "status": r["status"]} for r in rows]
+    return web.json_response({"ok": True, "payments": out})
 
 async def member_check_api(request):
     """Проверка подписки пользователя на каналы сервиса (для бонуса в ПОДТЕКСТ).
@@ -1524,6 +1555,7 @@ def build_app():
     app.router.add_get("/api/grant", grant_api)
     app.router.add_get("/api/member/check", member_check_api)
     app.router.add_get("/api/client-config", client_config_api)
+    app.router.add_get("/api/payments/history", payments_history_api)
     app.router.add_get("/api/purge", purge_api)
     app.router.add_get("/api/payments/mark_refunded", mark_refunded_api)
     app.router.add_get("/api/refund", refund_api)
