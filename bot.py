@@ -106,6 +106,8 @@ def init_db():
         c.execute("""CREATE TABLE IF NOT EXISTS invoices(
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
             stars INTEGER, ts INTEGER, status TEXT)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS devices(
+            token TEXT PRIMARY KEY, uid INTEGER, created INTEGER)""")
         c.execute("""CREATE TABLE IF NOT EXISTS payments(
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
             stars INTEGER, charge_id TEXT, ts INTEGER, status TEXT)""")
@@ -394,6 +396,18 @@ async def cmd_connect(message):
             [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub}")],
         ]))
 
+
+@router.message(Command("device"))
+async def cmd_device(message):
+    """Ссылка конфигурации для нашего приложения: /api/client-config?device=<token>."""
+    tok = device_token(message.from_user.id)
+    url = f"https://{SUB_HOST}/api/client-config?device={tok}"
+    await message.answer(
+        "<b>Настройка приложения</b>\n\n"
+        "Вставьте эту ссылку в наше приложение — оно само выберет маршрут и подключится:\n"
+        f"<code>{url}</code>\n\n"
+        "Токен привязан к вашему Telegram-аккаунту и не даёт доступ посторонним.",
+        parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 @router.message(Command("payments"))
 async def cmd_payments(message, bot: Bot):
@@ -710,6 +724,68 @@ async def health(request):
                    "live": sum(1 for x in (ROUTE_HEALTH.get("rows") or {}).values() if x.get("ok")),
                    "total": len(ROUTE_HEALTH.get("rows") or {})}})
 
+
+# ---------------- Привязка устройств (для своего клиента) ----------------
+def device_token(uid):
+    """Возвращает (создаёт) токен устройства пользователя."""
+    with db() as c:
+        r = c.execute("SELECT token FROM devices WHERE uid=? ORDER BY created DESC LIMIT 1", (uid,)).fetchone()
+        if r:
+            return r["token"]
+        token = uuid.uuid4().hex
+        c.execute("INSERT INTO devices(token, uid, created) VALUES(?,?,?)", (token, uid, int(time.time())))
+        return token
+
+def uid_by_device(token):
+    with db() as c:
+        r = c.execute("SELECT uid FROM devices WHERE token=?", (token,)).fetchone()
+        return r["uid"] if r else None
+
+def best_reality_node(uid):
+    """Лучший Reality-маршрут по живой задержке."""
+    nodes = [n for n in ordered_nodes(uid) if n.get("type") == "reality" and n.get("pbk")]
+    health = ROUTE_HEALTH.get("rows") or {}
+    nodes.sort(key=lambda n: (health.get(n.get("name"), {}).get("ms") or 9999))
+    return nodes[0] if nodes else None
+
+def build_xray_config(uid, uuid_):
+    """Готовый конфиг Xray для нашего клиента: TUN-инбаунд + один Reality-аутбаунд."""
+    n = best_reality_node(uid)
+    if not n:
+        return None, None
+    cfg = {
+        "log": {"loglevel": "warning"},
+        "inbounds": [{
+            "tag": "tun",
+            "protocol": "tun",
+            "settings": {"name": "tun0", "mtu": 1500, "gateway": ["10.0.0.1/30"]},
+        }],
+        "outbounds": [
+            {
+                "tag": "proxy",
+                "protocol": "vless",
+                "settings": {"vnext": [{
+                    "address": n.get("host"),
+                    "port": int(n.get("port", 443)),
+                    "users": [{"id": uuid_, "encryption": "none", "flow": "xtls-rprx-vision"}],
+                }]},
+                "streamSettings": {
+                    "network": "raw",
+                    "security": "reality",
+                    "realitySettings": {
+                        "serverName": n.get("sni", ""),
+                        "fingerprint": "chrome",
+                        "publicKey": n.get("pbk", ""),
+                        "shortId": n.get("sid", ""),
+                        "spiderX": "/",
+                    },
+                },
+            },
+            {"tag": "direct", "protocol": "freedom", "settings": {}},
+        ],
+        "routing": {"rules": [{"type": "field", "inboundTag": ["tun"], "outboundTag": "proxy"}]},
+    }
+    return cfg, str(n.get("name"))
 
 # ---------------- Веб: разрыв замкнутого круга ----------------
 # Проблема: если VPN раздаётся только внутри Telegram, то без VPN в Telegram не попасть.
@@ -1374,6 +1450,24 @@ async def error_mw(request, handler):
                                   "traceback": traceback.format_exc()[-1200:]}, status=500)
 
 
+async def client_config_api(request):
+    """GET /api/client-config?device=<token> — готовый Xray-конфиг для нашего клиента."""
+    token = request.query.get("device", "").strip()
+    if not token:
+        return web.json_response({"ok": False, "error": "no device token"}, status=400)
+    uid = uid_by_device(token)
+    if not uid:
+        return web.json_response({"ok": False, "error": "unknown device"}, status=404)
+    u = get_user(uid)
+    st, until = state_of(u)
+    if st == "none":
+        return web.json_response({"ok": False, "error": "no subscription"}, status=403)
+    cfg, server = build_xray_config(uid, u["uuid"])
+    if not cfg:
+        return web.json_response({"ok": False, "error": "no route"}, status=503)
+    return web.json_response({"ok": True, "config": cfg, "server": server,
+                              "until": until, "uid": uid})
+
 async def member_check_api(request):
     """Проверка подписки пользователя на каналы сервиса (для бонуса в ПОДТЕКСТ).
 
@@ -1429,6 +1523,7 @@ def build_app():
     app.router.add_post("/api/nodes/override", nodes_override_api)
     app.router.add_get("/api/grant", grant_api)
     app.router.add_get("/api/member/check", member_check_api)
+    app.router.add_get("/api/client-config", client_config_api)
     app.router.add_get("/api/purge", purge_api)
     app.router.add_get("/api/payments/mark_refunded", mark_refunded_api)
     app.router.add_get("/api/refund", refund_api)
