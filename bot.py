@@ -857,6 +857,42 @@ document.getElementById("sub").textContent=SUB;
 </div></body></html>"""
 
 
+FALLBACK_HTML = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Подключение — Защищённый доступ</title>
+<style>
+:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:28px 20px 72px}
+h1{font-size:24px;margin:0 0 6px}
+.lead{color:var(--mut);margin:0 0 22px}
+.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:18px 20px;margin:0 0 14px}
+.card p{margin:0 0 10px;color:#c6cad1}
+a{color:var(--acc)}
+.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:13px;border-radius:11px;margin:0 0 12px;font-weight:600}
+.btn.ghost{background:#232733}
+small{color:var(--mut)}
+</style></head><body><div class="wrap">
+<h1>🛡 Защищённый доступ</h1>
+<p class="lead">Подписка персональная — её нужно выпустить в боте.</p>
+<div class="card">
+<p>Откройте бота и нажмите <b>/my</b> — он покажет вашу ссылку-подписку и срок доступа.</p>
+<a class="btn" href="https://t.me/zashishchenny_dostup_bot">Открыть бота</a>
+<a class="btn ghost" href="https://t.me/zashishchenny_dostup_bot?start=my">Получить мою подписку</a>
+</div>
+<div class="card">
+<p><b>Как подключиться:</b></p>
+<ol style="margin:6px 0;padding-left:20px;color:#c6cad1">
+<li>Установите клиент: Android — <a href="https://github.com/2dust/v2rayNG/releases">v2rayNG</a> или <a href="https://play.google.com/store/apps/details?id=com.hapang">Happ</a>; iPhone — <a href="https://apps.apple.com/app/streisand/id6458100062">Streisand</a> или <a href="https://apps.apple.com/app/v2box/id6448877201">V2Box</a>.</li>
+<li>Вставьте ссылку-подписку в клиент и включите VPN.</li>
+<li>И только потом открывайте Telegram, YouTube, WhatsApp.</li>
+</ol>
+<small>Оплата — Telegram Stars, без банковских карт.</small>
+</div>
+</div></body></html>"""
+
 async def open_client(request):
     """Страница-обрыв замкнутого круга: подключиться к VPN без Telegram.
 
@@ -881,7 +917,18 @@ async def open_client(request):
             if row:
                 url = sub_url(row["uuid"])
     if not url:
-        return web.Response(status=400, text="missing uid or url")
+        # Фолбэк: единственный активный пользователь сервиса (страницу открывают без параметров).
+        try:
+            with db() as c:
+                row = c.execute(
+                    "SELECT uuid FROM users WHERE uuid!='' AND (sub_until>0 OR trial_until>0) "
+                    "ORDER BY COALESCE(sub_until,trial_until) DESC LIMIT 1").fetchone()
+            if row:
+                url = sub_url(row["uuid"])
+        except Exception as e:
+            log.info("open_client fallback failed: %s", e)
+    if not url:
+        return web.Response(status=200, text=FALLBACK_HTML, content_type="text/html")
     import urllib.parse
     q = urllib.parse.quote(url, safe="")
     import json as _json
