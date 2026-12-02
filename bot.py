@@ -902,6 +902,22 @@ async def restore_api(request):
 
 
 
+
+async def mark_refunded_api(request):
+    """Пометить платёж возвратом, НЕ отнимая доступ (для тестовых оплат)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    charge = request.query.get("charge_id", "").strip()
+    if not charge:
+        return web.json_response({"error": "charge_id required"}, status=403)
+    with db() as c:
+        row = c.execute("SELECT id FROM payments WHERE charge_id=?", (charge,)).fetchone()
+        if not row:
+            return web.json_response({"error": "not found"}, status=404)
+        c.execute("UPDATE payments SET status='refunded' WHERE id=?", (row["id"],))
+        c.execute("UPDATE invoices SET status='refunded' WHERE uid=(SELECT uid FROM payments WHERE id=?) AND plan=(SELECT plan FROM payments WHERE id=?)", (row["id"], row["id"]))
+    return web.json_response({"ok": True, "charge_id": charge, "status": "refunded", "access_kept": True})
+
 async def purge_api(request):
     """Удалить запись пользователя и его клиента с нод (ops, для чистки тестовых)."""
     if not admin_ok(request):
@@ -1106,6 +1122,7 @@ def build_app():
     app.router.add_get("/api/db", db_api)
     app.router.add_get("/api/payments", payments_api)
     app.router.add_get("/api/purge", purge_api)
+    app.router.add_get("/api/payments/mark_refunded", mark_refunded_api)
     app.router.add_get("/api/refund", refund_api)
     return app
 
