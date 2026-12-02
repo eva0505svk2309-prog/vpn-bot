@@ -938,6 +938,42 @@ async def purge_api(request):
     return web.json_response({"uid": uid, "deleted": True, "client_removed": removed})
 
 
+
+async def links_check_api(request):
+    """Самопроверка подписки: все ссылки на месте, параметры корректны, ноды отвечают."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    uid = int(request.query.get("uid", "0")) or ADMIN_ID
+    u = get_user(uid)
+    uuid_ = u.get("uuid")
+    rows = []
+    ok_count = 0
+    for i, n in enumerate(NODES, 1):
+        link = node_link(n, uuid_, f"{n.get('name','node')}-{i}")
+        issues = []
+        if not link:
+            issues.append("empty link")
+        else:
+            for field in ("host", "port"):
+                if not n.get(field):
+                    issues.append("no " + field)
+            if n.get("type") == "reality" and not (n.get("pbk") and n.get("sid") and n.get("sni")):
+                issues.append("reality params incomplete")
+            if n.get("type") == "xhttp" and not n.get("path"):
+                issues.append("xhttp path missing")
+            if n.get("type") == "mtproto" and not n.get("secret"):
+                issues.append("mtproto secret missing")
+        ms = await probe_node(n.get("host"), int(n.get("port", 443)), timeout=3.0, rounds=1)
+        if ms is None:
+            issues.append("node unreachable")
+        else:
+            ok_count += 1
+        rows.append({"name": n.get("name"), "type": n.get("type"), "host": n.get("host"),
+                     "port": n.get("port"), "ms": round(ms) if ms else None,
+                     "ok": not issues, "issues": issues})
+    return web.json_response({"uuid": uuid_, "nodes_total": len(NODES), "reachable": ok_count,
+                              "all_ok": ok_count == len(NODES), "nodes": rows})
+
 async def payments_api(request):
     """Статистика платежей и состояние клиентов (ops)."""
     if not admin_ok(request):
@@ -1121,6 +1157,7 @@ def build_app():
     app.router.add_get("/api/restore", restore_api)
     app.router.add_get("/api/db", db_api)
     app.router.add_get("/api/payments", payments_api)
+    app.router.add_get("/api/links/check", links_check_api)
     app.router.add_get("/api/purge", purge_api)
     app.router.add_get("/api/payments/mark_refunded", mark_refunded_api)
     app.router.add_get("/api/refund", refund_api)
