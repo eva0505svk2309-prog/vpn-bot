@@ -1501,7 +1501,7 @@ async def publish_guide_once(bot: Bot):
     try:
         with db() as c:
             c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
-            row = c.execute("SELECT v FROM meta WHERE k=?").fetchone()
+            row = c.execute("SELECT v FROM meta WHERE k=?", ("guide_published",)).fetchone()
             if row:
                 return
     except Exception as e:
