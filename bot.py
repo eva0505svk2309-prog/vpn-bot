@@ -297,6 +297,21 @@ async def cmd_status(message):
         + "\n\nПри нестабильной мобильной сети: включите VPN-клиент, дождитесь подключения и только потом откройте Telegram.",
         parse_mode=ParseMode.HTML)
 
+@router.message(Command("payments"))
+async def cmd_payments(message, bot: Bot):
+    """Админ-сводка по оплатам и клиентам."""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    with db() as c:
+        paid = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='paid'").fetchone()
+        ref = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='refunded'").fetchone()
+        usr = c.execute("SELECT COUNT(*) n FROM users").fetchone()
+        act = c.execute("SELECT COUNT(*) n FROM users WHERE sub_until>?", (int(time.time()),)).fetchone()
+    await message.answer(
+        "Оплаты: <b>{}</b> на <b>{}</b> ⭐\nВозвраты: {} на {} ⭐\nПользователей: {} (с активной подпиской: {})"
+        .format(paid["n"], paid["s"], ref["n"], ref["s"], usr["n"], act["n"]),
+        parse_mode=ParseMode.HTML)
+
 @router.message(Command("node"))
 async def cmd_node(message, command: CommandObject):
     arg = (command.args or "").strip()
@@ -831,6 +846,34 @@ async def restore_api(request):
                               "trial_until": u.get("trial_until"), "sub_until": u.get("sub_until"),
                               "provisioned": u.get("provisioned")})
 
+
+async def payments_api(request):
+    """Статистика платежей и состояние клиентов (ops)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    now = int(time.time())
+    with db() as c:
+        total = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='paid'").fetchone()
+        refunds = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='refunded'").fetchone()
+        by_plan = [dict(r) for r in c.execute(
+            "SELECT plan, COUNT(*) n, COALESCE(SUM(stars),0) stars FROM payments WHERE status='paid' GROUP BY plan").fetchall()]
+        recent = [dict(r) for r in c.execute(
+            "SELECT id, uid, plan, stars, ts, status FROM payments ORDER BY ts DESC LIMIT 20").fetchall()]
+        users = [dict(r) for r in c.execute(
+            "SELECT uid, sub_until, trial_until, trial_used, provisioned, refunded, created, node_pref FROM users ORDER BY created DESC LIMIT 100").fetchall()]
+    clients = {}
+    try:
+        clients = xray_admin._load_map()
+    except Exception:
+        pass
+    return web.json_response({
+        "paid_count": total["n"], "paid_stars": total["s"],
+        "refunded_count": refunds["n"], "refunded_stars": refunds["s"],
+        "by_plan": by_plan, "recent_payments": recent, "users": users,
+        "clients_on_nodes": len(clients), "now": now,
+    })
+
+
 async def db_api(request):
     """Состояние БД по пользователю (ops)."""
     if not admin_ok(request):
@@ -984,6 +1027,7 @@ def build_app():
     app.router.add_get("/api/cleanup", cleanup_api)
     app.router.add_get("/api/restore", restore_api)
     app.router.add_get("/api/db", db_api)
+    app.router.add_get("/api/payments", payments_api)
     app.router.add_get("/api/refund", refund_api)
     return app
 
