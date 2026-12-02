@@ -1498,6 +1498,9 @@ GUIDE_HTML = ("<b>🛡 Защищённый доступ: как подключ�
 
 async def publish_guide_once(bot: Bot):
     """Публикует инструкцию подключения в канал один раз (отметка в БД)."""
+    if os.getenv("GUIDE_AUTO", "1") != "1":
+        log.info("guide auto-publish disabled")
+        return
     try:
         with db() as c:
             c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
