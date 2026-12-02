@@ -339,21 +339,61 @@ async def cmd_speed(message):
         parse_mode=ParseMode.HTML)
 
 @router.message(Command("status"))
+@router.message(Command("status"))
 async def cmd_status(message):
-    """Короткий пользовательский статус основного и резервных маршрутов."""
+    """Статус маршрутов + готовые ссылки + подсказка про конфликт VPN."""
+    u = get_user(message.from_user.id)
     rows = await rank_nodes()
     alive = [r for r in rows if r.get("ms") is not None]
     if not alive:
         await message.answer("Маршруты временно не отвечают на замер. Уже проверяем.")
         return
+    nodes = ordered_nodes(message.from_user.id)
     best = alive[0]
-    reserve = alive[1:3]
-    extra = "\n".join(f"Резерв: <b>{html.escape(r['name'])}</b> — {r['ms']} мс" for r in reserve)
+    lines = [f"Сервис работает. Лучший маршрут: <b>{html.escape(str(best.get('name')))}</b> — {best['ms']} мс",
+             f"Всего маршрутов: {len(rows)}, живых: {len(alive)}"]
+    links = []
+    for n in nodes[:3]:
+        l = node_link(n, u["uuid"], str(n.get("name")))
+        if l: links.append((str(n.get("name")), l))
+    if links:
+        lines.append("\n<b>Готовые ссылки (нажми и вставь в клиент):</b>")
+        for name, l in links:
+            lines.append(f"• {html.escape(name)}\n<code>{html.escape(l)}</code>")
+    lines.append("\n<b>Важно:</b> выключите другие VPN (ProtonVPN и т.п.) — два VPN одновременно не работают, "
+                 "и трафик пойдёт мимо нашего сервера.")
+    lines.append("Порядок: включите VPN в клиенте → дождитесь статуса «подключено» → потом открывайте Telegram.")
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML,
+                         disable_web_page_preview=True)
+
+
+@router.message(Command("connect"))
+async def cmd_connect(message):
+    """Готовая ссылка на лучший маршрут + кнопка импорта в клиент."""
+    u = get_user(message.from_user.id)
+    st, until = state_of(u)
+    if st == "none":
+        await message.answer("Доступа пока нет. Нажмите «Попробовать» или выберите тариф.",
+                             parse_mode=ParseMode.HTML, reply_markup=kb_plans(message.from_user.id)); return
+    nodes = ordered_nodes(message.from_user.id)
+    rows = {r.get("name"): r for r in await rank_nodes()}
+    nodes.sort(key=lambda n: (rows.get(n.get("name"), {}).get("ms") or 9999))
+    n = nodes[0]
+    link = node_link(n, u["uuid"], str(n.get("name")))
+    ms = rows.get(n.get("name"), {}).get("ms")
+    sub = sub_url(u["uuid"])
     await message.answer(
-        f"Сервис работает.\nОсновной маршрут: <b>{html.escape(best['name'])}</b> — {best['ms']} мс"
-        + (("\n" + extra) if extra else "")
-        + "\n\nПри нестабильной мобильной сети: включите VPN-клиент, дождитесь подключения и только потом откройте Telegram.",
-        parse_mode=ParseMode.HTML)
+        f"<b>Подключение в одно касание</b>\n\n"
+        f"Маршрут: <b>{html.escape(str(n.get('name')))}</b>{(' — ' + str(ms) + ' мс') if ms else ''}\n\n"
+        f"<code>{html.escape(link)}</code>\n\n"
+        "Если в клиенте есть «Импорт подписки из ссылки» — используйте её, в ней все маршруты:\n"
+        f"<code>{html.escape(sub)}</code>\n\n"
+        "<b>Перед включением выключите ProtonVPN и другие VPN</b> — иначе трафик пойдёт мимо.",
+        parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub}")],
+        ]))
+
 
 @router.message(Command("payments"))
 async def cmd_payments(message, bot: Bot):
