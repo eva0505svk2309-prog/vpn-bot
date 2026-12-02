@@ -102,7 +102,8 @@ def node_link(n, uuid_, tag):
         return f"vless://{uuid_}@{host}:{port}?{q}#{tag}"
     if ntype == "xhttp":
         q = (f"security=tls&type=xhttp&path={n.get('path','/ray')}"
-             f"&host={n.get('sni','')}&mode=auto")
+             f"&host={n.get('sni','')}&mode=auto&allowInsecure=1"
+             f"&sni={n.get('sni','')}&fp=chrome")
         return f"vless://{uuid_}@{host}:{port}?{q}#{tag}"
     if ntype == "mtproto":
         return f"tg://proxy?server={host}&port={port}&secret={n.get('secret','')}#{tag}"
@@ -125,6 +126,8 @@ def build_sub(uid, uuid_, until):
         link = node_link(n, uuid_, f"{n.get('name','node')}-{i}")
         if link:
             links.append(link)
+    # MTProto-ссылки — в начало: работают прямо в Telegram, без клиента
+    links.sort(key=lambda l: 0 if l.startswith("tg://") else 1)
     body = "\n".join(links)
     b64 = base64.b64encode(body.encode()).decode()
     left_days = max(0, (until - int(time.time())) // 86400)
@@ -590,6 +593,12 @@ code{background:#0b0d11;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 <p>Прямая ссылка на конфигурацию не требует Telegram — её можно импортировать в клиент сразу:</p>
 <a class="btn ghost" href="/sub/__UUID__?links=1">Скачать конфигурацию (vless, .txt)</a>
 <p>На iOS откройте эту ссылку в Safari и выберите «Открыть в Streisand».</p>
+</div>
+
+<div class="card">
+<h2>🛟 Резервный контур (XHTTP/CDN)</h2>
+<p>Кроме прямых подключений, в подписке есть <b>XHTTP-нода</b> — соединение идёт поверх HTTPS и маскируется под обычный веб-трафик. Если обычные ноды замедлились или их заблокировали, клиент переключится на неё.</p>
+<p>Отдельного действия не нужно: нода входит в ту же ссылку-подписку, клиент сам выбирает доступную.</p>
 </div>
 
 <div class="card">
