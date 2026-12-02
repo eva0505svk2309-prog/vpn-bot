@@ -65,6 +65,9 @@ def init_db():
                     log.info("migrated: added %s to users", name)
                 except Exception as e:
                     log.warning("migration %s failed: %s", name, e)
+        c.execute("""CREATE TABLE IF NOT EXISTS invoices(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
+            stars INTEGER, ts INTEGER, status TEXT)""")
         c.execute("""CREATE TABLE IF NOT EXISTS payments(
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
             stars INTEGER, charge_id TEXT, ts INTEGER, status TEXT)""")
@@ -397,7 +400,35 @@ async def cb_pay(call, bot: Bot):
     plan = call.data.split(":", 1)[1]
     if plan not in PLANS: return
     stars, days, name = PLANS[plan]
+    uid = call.from_user.id
+    now = int(time.time())
+    # Защита от двойной оплаты: если по этому тарифу уже платили в последние 30 минут —
+    # не выставляем новый счёт, а показываем уже действующий доступ.
+    with db() as c:
+        recent = c.execute(
+            "SELECT ts FROM payments WHERE uid=? AND plan=? AND status='paid' AND ts>?",
+            (uid, plan, now - 1800)).fetchone()
+        pending = c.execute(
+            "SELECT ts FROM invoices WHERE uid=? AND plan=? AND status='sent' AND ts>?",
+            (uid, plan, now - 600)).fetchone()
+    if recent:
+        u = get_user(uid)
+        await call.answer("Уже оплачено", show_alert=True)
+        await call.message.answer(
+            "Этот тариф уже оплачен — второй счёт выставлять не буду, чтобы не было двойного списания.\n\n"
+            "Подписка:\n<code>{}</code>".format(sub_url(u["uuid"])),
+            parse_mode=ParseMode.HTML)
+        return
+    if pending:
+        await call.answer("Счёт уже выставлен", show_alert=True)
+        await call.message.answer(
+            "Счёт на этот тариф уже выставлен и ждёт оплаты. Проверьте сообщения с оплатой — "
+            "повторный счёт создавать не буду, чтобы не было двойного списания.")
+        return
     await call.answer()
+    with db() as c:
+        c.execute("INSERT INTO invoices(uid,plan,stars,ts,status) VALUES(?,?,?,?,?)",
+                  (uid, plan, stars, now, "sent"))
     await bot.send_invoice(
         chat_id=call.from_user.id,
         title=name,
@@ -436,6 +467,8 @@ async def on_pay(message, bot: Bot):
         return
     until = grant_days(uid, days)
     with db() as c:
+        c.execute("UPDATE invoices SET status='paid' WHERE uid=? AND plan=? AND status='sent'",
+                  (uid, plan))
         c.execute("INSERT INTO payments(uid,plan,stars,charge_id,ts,status) VALUES(?,?,?,?,?,?)",
                   (message.from_user.id, plan, sp.total_amount,
                    sp.telegram_payment_charge_id, int(time.time()), "paid"))
@@ -912,6 +945,8 @@ async def payments_api(request):
         "paid_count": total["n"], "paid_stars": total["s"],
         "refunded_count": refunds["n"], "refunded_stars": refunds["s"],
         "by_plan": by_plan, "recent_payments": recent, "users": users,
+        "recent_invoices": [dict(r) for r in c.execute(
+            "SELECT id, uid, plan, stars, ts, status FROM invoices ORDER BY ts DESC LIMIT 20").fetchall()],
         "clients_on_nodes": len(clients), "now": now,
     })
 
