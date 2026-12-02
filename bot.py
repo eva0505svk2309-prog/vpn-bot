@@ -101,9 +101,9 @@ def node_link(n, uuid_, tag):
              f"&pbk={n.get('pbk','')}&sid={n.get('sid','')}&type=tcp&flow=xtls-rprx-vision")
         return f"vless://{uuid_}@{host}:{port}?{q}#{tag}"
     if ntype == "xhttp":
+        sni = n.get('sni') or host
         q = (f"security=tls&type=xhttp&path={n.get('path','/ray')}"
-             f"&host={n.get('sni','')}&mode=auto&allowInsecure=1"
-             f"&sni={n.get('sni','')}&fp=chrome")
+             f"&host={sni}&sni={sni}&mode=auto&fp=chrome")
         return f"vless://{uuid_}@{host}:{port}?{q}#{tag}"
     if ntype == "mtproto":
         return f"tg://proxy?server={host}&port={port}&secret={n.get('secret','')}#{tag}"
