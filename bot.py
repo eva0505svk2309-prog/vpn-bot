@@ -1486,7 +1486,8 @@ async def client_config_api(request):
                               "days": max(0, (until - int(time.time())) // 86400),
                               "plan": plan_of(uid),
                               "ping": route_ping(server),
-                              "device": token})
+                              "device": token,
+                              "uuid": u["uuid"]})
 
 async def payments_history_api(request):
     """GET /api/payments/history?device=<token> — история платежей пользователя."""
