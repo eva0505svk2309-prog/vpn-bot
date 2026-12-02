@@ -27,6 +27,8 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 # ID канала для публикации инструкций. Значение по умолчанию — официальный канал.
 CHANNEL_ID = os.getenv("CHANNEL_ID", "-1006013074776")
+# Каналы, подписка на которые считается бонусом (второй — личный канал сервиса).
+CHANNEL_IDS = [c.strip() for c in os.getenv("CHANNEL_IDS", CHANNEL_ID + ",-1005971019585").split(",") if c.strip()]
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 DB_PATH = os.getenv("DB_PATH", "vpn.sqlite3")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
@@ -1327,6 +1329,34 @@ async def error_mw(request, handler):
                                   "traceback": traceback.format_exc()[-1200:]}, status=500)
 
 
+async def member_check_api(request):
+    """Проверка подписки пользователя на каналы сервиса (для бонуса в ПОДТЕКСТ).
+
+    GET /api/member/check?uid=<telegram_id> — подписан ли пользователь хотя бы на один канал.
+    """
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    try:
+        uid = int(request.query.get("uid", "0"))
+    except ValueError:
+        return web.json_response({"error": "bad uid"}, status=400)
+    if uid <= 0:
+        return web.json_response({"error": "bad uid"}, status=400)
+    result = {"ok": True, "uid": uid, "subscribed": False, "channels": {}}
+    for cid in CHANNEL_IDS:
+        try:
+            m = await bot.get_chat_member(int(cid), uid)
+            status = getattr(m, "status", "")
+            member = status in ("member", "administrator", "creator", "restricted")
+        except Exception as e:
+            status = "error"; member = False
+            log.info("member check %s uid=%s: %s", cid, uid, e)
+        result["channels"][cid] = {"status": status, "member": member}
+        if member:
+            result["subscribed"] = True
+    return web.json_response(result)
+
+
 def build_app():
     app = web.Application(middlewares=[error_mw])
     app.router.add_get("/sub/{uuid}", sub_handler)
@@ -1350,6 +1380,7 @@ def build_app():
     app.router.add_get("/api/links/check", links_check_api)
     app.router.add_post("/api/nodes/override", nodes_override_api)
     app.router.add_get("/api/grant", grant_api)
+    app.router.add_get("/api/member/check", member_check_api)
     app.router.add_get("/api/purge", purge_api)
     app.router.add_get("/api/payments/mark_refunded", mark_refunded_api)
     app.router.add_get("/api/refund", refund_api)
