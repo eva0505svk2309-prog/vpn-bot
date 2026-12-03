@@ -765,26 +765,29 @@ def best_reality_node(uid):
     nodes.sort(key=lambda n: (health.get(n.get("name"), {}).get("ms") or 9999))
     return nodes[0] if nodes else None
 
-def build_xray_config(uid, uuid_):
-    """Готовый конфиг Xray для нашего клиента: TUN-инбаунд + один Reality-аутбаунд."""
-    n = best_reality_node(uid)
-    if not n:
-        return None, None
-    cfg = {
-        "log": {"loglevel": "warning"},
-        "inbounds": [{
-            "tag": "tun",
-            "protocol": "tun",
-            "settings": {"name": "tun0", "mtu": 1280, "gateway": ["10.0.0.1/30"]},
-        }],
-        "outbounds": [
-            {
-                "tag": "proxy",
+def _client_outbounds(nodes, uuid_):
+    """Аутбаунды для клиента: Reality-маршруты + XHTTP-резерв.
+
+    Каждому маршруту — свой тег, чтобы балансировщик переключал их.
+    MTProto в Xray не выражается, он остаётся только в подписке для
+    внешних клиентов.
+    """
+    outs = []
+    for i, n in enumerate(nodes):
+        ntype = n.get("type", "reality")
+        host = n.get("host", "")
+        if not host:
+            continue
+        port = int(n.get("port", 443))
+        if ntype == "reality" and n.get("pbk"):
+            outs.append({
+                "tag": "proxy-%d" % i,
                 "protocol": "vless",
                 "settings": {"vnext": [{
-                    "address": n.get("host"),
-                    "port": int(n.get("port", 443)),
-                    "users": [{"id": uuid_, "encryption": "none", "flow": "xtls-rprx-vision"}],
+                    "address": host,
+                    "port": port,
+                    "users": [{"id": uuid_, "encryption": "none",
+                               "flow": "xtls-rprx-vision"}],
                 }]},
                 "streamSettings": {
                     "network": "raw",
@@ -797,12 +800,80 @@ def build_xray_config(uid, uuid_):
                         "spiderX": "/",
                     },
                 },
-            },
+            })
+        elif ntype == "xhttp":
+            sni = n.get("sni", "") or host
+            outs.append({
+                "tag": "proxy-%d" % i,
+                "protocol": "vless",
+                "settings": {"vnext": [{
+                    "address": host,
+                    "port": port,
+                    "users": [{"id": uuid_, "encryption": "none"}],
+                }]},
+                "streamSettings": {
+                    "network": "xhttp",
+                    "security": "tls",
+                    "tlsSettings": {
+                        "serverName": sni,
+                        "fingerprint": "chrome",
+                        "alpn": ["h2", "http/1.1"],
+                    },
+                    "xhttpSettings": {
+                        "path": n.get("path", "/ray"),
+                        "host": sni,
+                        "mode": "auto",
+                    },
+                },
+            })
+    return outs
+
+
+def build_xray_config(uid, uuid_):
+    """Готовый конфиг Xray для нашего клиента.
+
+    Раньше отдавался один-единственный Reality-маршрут: если он оказывался
+    зарезан у провайдера, приложение оставалось без связи. Теперь в конфиге
+    все рабочие маршруты, а балансировщик Xray сам переключает их.
+    """
+    nodes = [n for n in ordered_nodes(uid)
+             if n.get("type") in ("reality", "xhttp")]
+    outs = _client_outbounds(nodes, uuid_)
+    if not outs:
+        return None, None
+    primary = best_reality_node(uid)
+    name = str(primary.get("name")) if primary else "маршрут"
+    tags = [o["tag"] for o in outs]
+    cfg = {
+        "log": {"loglevel": "warning"},
+        "inbounds": [{
+            "tag": "tun",
+            "protocol": "tun",
+            "settings": {"name": "tun0", "mtu": 1280, "gateway": ["10.0.0.1/30"]},
+        }],
+        "outbounds": outs + [
             {"tag": "direct", "protocol": "freedom", "settings": {}},
+            {"tag": "block", "protocol": "blackhole", "settings": {}},
         ],
-        "routing": {"rules": [{"type": "field", "inboundTag": ["tun"], "outboundTag": "proxy"}]},
+        "observatory": {
+            "subjectSelector": tags,
+            "probeURL": "https://www.gstatic.com/generate_204",
+            "probeInterval": "3m",
+            "enableConcurrency": True,
+        },
+        "routing": {
+            "balancers": [{
+                "tag": "bal",
+                "selector": tags,
+                "strategy": {"type": "leastPing"},
+            }],
+            "rules": [
+                {"type": "field", "inboundTag": ["tun"], "balancerTag": "bal"},
+            ],
+        },
     }
-    return cfg, str(n.get("name"))
+    return cfg, name
+
 
 # ---------------- Веб: разрыв замкнутого круга ----------------
 # Проблема: если VPN раздаётся только внутри Telegram, то без VPN в Telegram не попасть.
