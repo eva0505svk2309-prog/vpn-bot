@@ -218,7 +218,7 @@ async def provision(uid):
     uuid_ = u["uuid"]
     if u.get("provisioned") and await xray_admin.ensure_client(uuid_):
         return True
-    ok = await xray_admin.add_client(uuid_)
+    ok = await xray_admin.apply_client(uuid_)
     if ok:
         set_user(uid, provisioned=1)
     else:
@@ -775,7 +775,7 @@ def build_xray_config(uid, uuid_):
         "inbounds": [{
             "tag": "tun",
             "protocol": "tun",
-            "settings": {"name": "tun0", "mtu": 1500, "gateway": ["10.0.0.1/30"]},
+            "settings": {"name": "tun0", "mtu": 1280, "gateway": ["10.0.0.1/30"]},
         }],
         "outbounds": [
             {
@@ -1585,6 +1585,16 @@ async def member_check_api(request):
     return web.json_response(result)
 
 
+async def nodediag_api(request):
+    """Диагностика нод: где рабочий конфиг Xray и есть ли там клиент (ops)."""
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    try:
+        return web.json_response({"ok": True, "diag": await xray_admin.node_diag()})
+    except Exception as e:
+        return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
+
+
 def build_app():
     app = web.Application(middlewares=[error_mw])
     app.router.add_get("/sub/{uuid}", sub_handler)
@@ -1594,6 +1604,7 @@ def build_app():
     app.router.add_get("/open-client", open_client)
     app.router.add_get("/api/speed", speed_api)
     app.router.add_get("/api/nodes", nodes_api)
+    app.router.add_get("/api/nodediag", nodediag_api)
     app.router.add_get("/terms", terms_page)
     app.router.add_get("/app", mini_app_page)
     app.router.add_get("/app/", mini_app_page)
