@@ -28,7 +28,7 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.5"
+APK_VERSION = "1.0.6"
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
 
@@ -1011,7 +1011,7 @@ hr{border:0;border-top:1px solid #232733;margin:16px 0}
 <div class="card" id="own-android">
 <h2>1. Android: наш клиент</h2>
 <p>В нём уже встроены автоматическая проверка и выбор рабочего маршрута. Ничего импортировать вручную не нужно.</p>
-<a class="btn ok" href="/download">Скачать «Защищённый доступ» 1.0.5</a>
+<a class="btn ok" href="/download">Скачать «Защищённый доступ» 1.0.6</a>
 </div>
 <div class="card">
 <h2>Другие устройства</h2>
@@ -1620,10 +1620,15 @@ async def client_bootstrap_api(request):
         return web.json_response({"ok": False, "error": "bad install id"}, status=400)
     now = int(time.time())
     ip = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
-    hits = [t for t in BOOTSTRAP_WINDOW.get(ip, []) if now - t < 3600]
-    if len(hits) >= 5:
+    install_key = ip + ":" + install[:16]
+    hits = [t for t in BOOTSTRAP_WINDOW.get(install_key, []) if now - t < 3600]
+    ip_hits = [t for t in BOOTSTRAP_WINDOW.get(ip, []) if now - t < 3600]
+    # Пользователи мобильных операторов часто делят один внешний IP (CGNAT),
+    # поэтому лимитируем отдельно установку и оставляем широкий общий предел по IP.
+    if len(hits) >= 8 or len(ip_hits) >= 60:
         return web.json_response({"ok": False, "error": "bootstrap limit"}, status=429)
-    hits.append(now); BOOTSTRAP_WINDOW[ip] = hits
+    hits.append(now); BOOTSTRAP_WINDOW[install_key] = hits
+    ip_hits.append(now); BOOTSTRAP_WINDOW[ip] = ip_hits
     uid = -(int(hashlib.sha256(("zd-bootstrap:" + install).encode()).hexdigest()[:14], 16) or 1)
     u = get_user(uid)
     if state_of(u)[0] == "none":
@@ -1663,8 +1668,10 @@ async def client_config_api(request):
         if uid < 0:
             now2 = int(time.time())
             ip = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
-            hits = [t for t in BOOTSTRAP_WINDOW.get(ip, []) if now2 - t < 3600]
+            refresh_key = ip + ":device:" + token[:16]
+            hits = [t for t in BOOTSTRAP_WINDOW.get(refresh_key, []) if now2 - t < 3600]
             if len(hits) < 8:
+                hits.append(now2); BOOTSTRAP_WINDOW[refresh_key] = hits
                 set_user(uid, trial_until=now2 + 7200, trial_used=1)
                 u = get_user(uid)
                 st, until = state_of(u)
@@ -1905,7 +1912,7 @@ async def watch_loop():
 
 
 # ---------------- Mini App: подключение к Telegram ----------------
-GUIDE_VERSION = "1.0.5"
+GUIDE_VERSION = "1.0.6"
 GUIDE_HTML = ("<b>🛡 Защищённый доступ — подключение</b>\n\n"
 "<b>Android</b>\n"
 "1️⃣ Скачайте наш клиент: https://vpn-bot-production-8de0ead2.up.railway.app/download\n"
