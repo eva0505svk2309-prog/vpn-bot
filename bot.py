@@ -849,7 +849,10 @@ def build_xray_config(uid, uuid_):
         "inbounds": [{
             "tag": "tun",
             "protocol": "tun",
-            "settings": {"name": "tun0", "mtu": 1280, "gateway": ["10.0.0.1/30"]},
+            # gateway обязан совпадать с адресом, который Android назначает
+            # интерфейсу в VpnService (10.10.0.2/30), иначе ядро не берёт fd
+            # и трафик не идёт.
+            "settings": {"name": "tun0", "mtu": 1280, "gateway": ["10.10.0.1/30"]},
         }],
         "outbounds": outs + [
             {"tag": "direct", "protocol": "freedom", "settings": {}},
