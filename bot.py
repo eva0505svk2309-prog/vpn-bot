@@ -1,3 +1,4 @@
+import re
 """VPN-бот «Защищённый доступ» — aiogram 3.
 Оплата: Telegram Stars (XTR, provider_token пустой — для цифровых услуг).
 Выдача: персональная base64-подписка + отдельные vless://.
