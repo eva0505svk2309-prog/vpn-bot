@@ -1466,6 +1466,34 @@ async def error_mw(request, handler):
                                   "traceback": traceback.format_exc()[-1200:]}, status=500)
 
 
+BOOTSTRAP_WINDOW = {}
+
+async def client_bootstrap_api(request):
+    """Temporary first-launch access without Telegram (30 minutes, rate-limited by IP)."""
+    install = request.query.get("install", "").strip().lower()
+    if not re.fullmatch(r"[a-f0-9]{32,64}", install):
+        return web.json_response({"ok": False, "error": "bad install id"}, status=400)
+    now = int(time.time())
+    ip = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
+    hits = [t for t in BOOTSTRAP_WINDOW.get(ip, []) if now - t < 3600]
+    if len(hits) >= 5:
+        return web.json_response({"ok": False, "error": "bootstrap limit"}, status=429)
+    hits.append(now); BOOTSTRAP_WINDOW[ip] = hits
+    uid = -(int(hashlib.sha256(("zd-bootstrap:" + install).encode()).hexdigest()[:14], 16) or 1)
+    u = get_user(uid)
+    if state_of(u)[0] == "none":
+        set_user(uid, trial_until=now + 1800, trial_used=1)
+        u = get_user(uid)
+    token = device_token(uid)
+    cfg, server = build_xray_config(uid, u["uuid"])
+    if not cfg:
+        return web.json_response({"ok": False, "error": "no route"}, status=503)
+    st, until = state_of(u)
+    return web.json_response({"ok": True, "bootstrap": True, "config": cfg, "server": server,
+                              "until": until, "uid": uid, "days": 0, "plan": "Первичный доступ",
+                              "ping": route_ping(server), "device": token, "uuid": u["uuid"]},
+                             headers={"Cache-Control": "no-store"})
+
 async def client_config_api(request):
     """GET /api/client-config?device=<token> — готовый Xray-конфиг для нашего клиента."""
     token = request.query.get("device", "").strip()
@@ -1555,6 +1583,7 @@ def build_app():
     app.router.add_post("/api/nodes/override", nodes_override_api)
     app.router.add_get("/api/grant", grant_api)
     app.router.add_get("/api/member/check", member_check_api)
+    app.router.add_get("/api/client-bootstrap", client_bootstrap_api)
     app.router.add_get("/api/client-config", client_config_api)
     app.router.add_get("/api/payments/history", payments_history_api)
     app.router.add_get("/api/purge", purge_api)
