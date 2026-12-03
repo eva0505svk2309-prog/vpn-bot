@@ -1483,8 +1483,17 @@ async def client_bootstrap_api(request):
     uid = -(int(hashlib.sha256(("zd-bootstrap:" + install).encode()).hexdigest()[:14], 16) or 1)
     u = get_user(uid)
     if state_of(u)[0] == "none":
-        set_user(uid, trial_until=now + 1800, trial_used=1)
+        set_user(uid, trial_until=now + 7200, trial_used=1)
         u = get_user(uid)
+    # Клиент обязан быть провижен на нодах: иначе Reality отклонит UUID и трафика не будет,
+    # хотя значок VPN на телефоне уже горит.
+    try:
+        prov = await provision(uid)
+    except Exception as e:
+        prov = False
+        log.error("bootstrap provision failed uid=%s: %s", uid, e)
+    if not prov:
+        return web.json_response({"ok": False, "error": "route provisioning failed"}, status=503)
     token = device_token(uid)
     cfg, server = build_xray_config(uid, u["uuid"])
     if not cfg:
@@ -1506,7 +1515,23 @@ async def client_config_api(request):
     u = get_user(uid)
     st, until = state_of(u)
     if st == "none":
+        # Первичный доступ (bootstrap) продлеваем: это тот же клиент, что в приложении.
+        if uid < 0:
+            now2 = int(time.time())
+            ip = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
+            hits = [t for t in BOOTSTRAP_WINDOW.get(ip, []) if now2 - t < 3600]
+            if len(hits) < 8:
+                set_user(uid, trial_until=now2 + 7200, trial_used=1)
+                u = get_user(uid)
+                st, until = state_of(u)
+    if st == "none":
         return web.json_response({"ok": False, "error": "no subscription"}, status=403)
+    try:
+        if not await provision(uid):
+            return web.json_response({"ok": False, "error": "route provisioning failed"}, status=503)
+    except Exception as e:
+        log.error("client-config provision failed uid=%s: %s", uid, e)
+        return web.json_response({"ok": False, "error": "route provisioning failed"}, status=503)
     cfg, server = build_xray_config(uid, u["uuid"])
     if not cfg:
         return web.json_response({"ok": False, "error": "no route"}, status=503)
