@@ -736,7 +736,7 @@ async def sub_handler(request):
     })
 
 async def health(request):
-    return web.json_response({"ok": True, "nodes": len(_load_nodes()),
+    return web.json_response({"ok": True, "host": SUB_HOST, "nodes": len(_load_nodes()),
                               "db_path": DB_PATH, "map_path": MAP_PATH,
                               "cleanup": CLEANUP_STATE, "watch": WATCH_STATE,
         "routes": {"updated": ROUTE_HEALTH.get("updated"), "checks": ROUTE_HEALTH.get("checks"),
@@ -1915,13 +1915,13 @@ async def watch_loop():
 GUIDE_VERSION = "1.0.6"
 GUIDE_HTML = ("<b>🛡 Защищённый доступ — подключение</b>\n\n"
 "<b>Android</b>\n"
-"1️⃣ Скачайте наш клиент: https://vpn-bot-production-8de0ead2.up.railway.app/download\n"
+f"1️⃣ Скачайте наш клиент: https://{SUB_HOST}/download\n"
 "2️⃣ В боте откройте /device и нажмите «Открыть и привязать».\n"
 "3️⃣ В приложении нажмите большую кнопку подключения и разрешите Android создать VPN.\n\n"
 "Клиент получает несколько Reality/XHTTP-маршрутов и автоматически выбирает живой по задержке. "
 "Переключать сервер вручную обычно не требуется.\n\n"
 "<b>iPhone и другие устройства</b>\n"
-"Откройте страницу https://vpn-bot-production-8de0ead2.up.railway.app/open-client и выберите совместимое приложение.\n\n"
+f"Откройте страницу https://{SUB_HOST}/open-client и выберите совместимое приложение.\n\n"
 "Если уже включён Proton VPN или другой VPN, Android попросит отключить его: одновременно работает только один VPN.\n\n"
 "Оплата — Telegram Stars. Состояние серверов: /status")
 
