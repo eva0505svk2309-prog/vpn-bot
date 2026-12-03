@@ -26,6 +26,19 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
+
+# Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
+APK_VERSION = "1.0.5"
+APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
+           f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
+
+
+def app_link(device_tok: str = "") -> str:
+    """Deep-link на наш Android-клиент: открывает приложение и привязывает устройство."""
+    if device_tok:
+        return f"zdostup://connect?device={device_tok}"
+    return "zdostup://connect"
+
 # ID канала для публикации инструкций. Значение по умолчанию — официальный канал.
 CHANNEL_ID = os.getenv("CHANNEL_ID", "-1006013074776")
 # Каналы, подписка на которые считается бонусом (второй — личный канал сервиса).
@@ -400,15 +413,20 @@ async def cmd_connect(message):
 
 @router.message(Command("device"))
 async def cmd_device(message):
-    """Ссылка конфигурации для нашего приложения: /api/client-config?device=<token>."""
+    """Привязать наш Android-клиент к аккаунту одним нажатием."""
     tok = device_token(message.from_user.id)
-    url = f"https://{SUB_HOST}/api/client-config?device={tok}"
+    cfg_url = f"https://{SUB_HOST}/api/client-config?device={tok}"
     await message.answer(
-        "<b>Настройка приложения</b>\n\n"
-        "Вставьте эту ссылку в наше приложение — оно само выберет маршрут и подключится:\n"
-        f"<code>{url}</code>\n\n"
-        "Токен привязан к вашему Telegram-аккаунту и не даёт доступ посторонним.",
-        parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        "<b>Наш клиент для Android</b>\n\n"
+        "Установите APK, затем нажмите «Открыть и привязать». Приложение получит конфигурацию, "
+        "само проверит маршруты и выберет рабочий.\n\n"
+        f"Резервная ссылка конфигурации:\n<code>{cfg_url}</code>",
+        parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📥 Скачать APK", url=f"https://{SUB_HOST}/download")],
+            [InlineKeyboardButton(text="🛡 Открыть и привязать", url=f"https://{SUB_HOST}/open-app?device={tok}")],
+            [InlineKeyboardButton(text="🌐 Другие устройства", url=f"https://{SUB_HOST}/open-client?uid={message.from_user.id}")],
+        ]))
 
 @router.message(Command("payments"))
 async def cmd_payments(message, bot: Bot):
@@ -990,9 +1008,14 @@ hr{border:0;border-top:1px solid #232733;margin:16px 0}
 <h1>Сначала приложение — потом интернет</h1>
 <p class="lead">Установите отдельный VPN-клиент, импортируйте подписку и включите VPN. После этого открывайте Telegram, YouTube, WhatsApp и другие приложения.</p>
 
+<div class="card" id="own-android">
+<h2>1. Android: наш клиент</h2>
+<p>В нём уже встроены автоматическая проверка и выбор рабочего маршрута. Ничего импортировать вручную не нужно.</p>
+<a class="btn ok" href="/download">Скачать «Защищённый доступ» 1.0.5</a>
+</div>
 <div class="card">
-<h2>1. Установите клиент</h2>
-<p>Выберите своё устройство:</p>
+<h2>Другие устройства</h2>
+<p>Для iPhone и резервного подключения выберите совместимый клиент:</p>
 <div id="stores"></div>
 </div>
 
@@ -1190,7 +1213,7 @@ a{color:var(--acc)}
 <div class="emergency">
 <h2>Стабильное подключение</h2>
 <p>Если мобильная сеть нестабильна, сначала включите защищённое соединение в VPN-клиенте, затем откройте Telegram. Сервис не усиливает радиосигнал, но автоматически выдаёт основной и резервные маршруты.</p>
-<div class="actions"><a class="btn" href="https://t.me/zashishchenny_dostup_bot?start=my">Получить доступ</a><a class="btn secondary" href="https://t.me/zashishchenny_dostup_bot?start=speed">Выбрать сервер</a></div>
+<div class="actions"><a class="btn" href="/download">Скачать Android</a><a class="btn secondary" href="https://t.me/zashishchenny_dostup_bot?start=device">Привязать клиент</a></div>
 <div class="status" id="node-status">Проверяю доступность маршрутов…</div>
 </div>
 __PLANS__
@@ -1212,6 +1235,53 @@ def mini_app_page(request):
             f'<div class="stars">{days} дн.</div></div></div>')
     page = MINI_APP_HTML.replace("__PLANS__", "\n".join(rows))
     return web.Response(text=page, content_type="text/html")
+
+
+OPEN_APP_HTML = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Открываем приложение — Защищённый доступ</title>
+<style>
+:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:520px;margin:0 auto;padding:28px 20px 64px;text-align:center}
+h1{font-size:24px;margin:0 0 8px}.lead{color:var(--mut);margin:0 0 22px}
+.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:20px}
+a.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:14px;border-radius:12px;font-weight:700;margin:10px 0}
+a.ghost{background:#232733;color:var(--fg);font-weight:500}
+.note{font-size:13.5px;color:var(--mut);margin-top:18px}
+</style></head><body><div class="wrap">
+<h1>Открываем приложение</h1>
+<p class="lead">Если ничего не открылось — скачайте клиент и откройте его вручную.</p>
+<div class="card">
+<a class="btn" id="go" href="#">Открыть приложение</a>
+<a class="btn ghost" id="dl" href="#">Скачать APK для Android</a>
+<p class="note">Приложение само подключит устройство к вашему Telegram-аккаунту.</p>
+</div>
+<p class="note">На iPhone и на компьютере используйте клиент со страницы подключения.</p>
+</div><script>
+var DEEP="__DEEP__",DL="__DL__";
+document.getElementById("go").href=DEEP;
+document.getElementById("dl").href=DL;
+setTimeout(function(){location.href=DEEP;},600);
+</script></body></html>"""
+
+
+async def open_app_page(request):
+    """Страница-мост: открыть наш Android-клиент (deep-link) или скачать APK."""
+    tok = request.query.get("device", "").strip()
+    deep = app_link(tok)
+    html = (OPEN_APP_HTML
+            .replace("__DEEP__", json.dumps(deep))
+            .replace("__DL__", json.dumps(APK_URL)))
+    return web.Response(text=html, content_type="text/html")
+
+
+async def download_apk(request):
+    """Постоянная ссылка на скачивание Android-клиента."""
+    return web.Response(status=302, headers={"Location": APK_URL,
+                                            "Cache-Control": "no-store"})
 
 
 async def terms_page(request):
@@ -1679,6 +1749,8 @@ def build_app():
     app.router.add_get("/api/speed", speed_api)
     app.router.add_get("/api/nodes", nodes_api)
     app.router.add_get("/api/nodediag", nodediag_api)
+    app.router.add_get("/open-app", open_app_page)
+    app.router.add_get("/download", download_apk)
     app.router.add_get("/terms", terms_page)
     app.router.add_get("/app", mini_app_page)
     app.router.add_get("/app/", mini_app_page)
@@ -1833,15 +1905,18 @@ async def watch_loop():
 
 
 # ---------------- Mini App: подключение к Telegram ----------------
-GUIDE_HTML = ("<b>🛡 Защищённый доступ: как подключиться за минуту</b>\n\n"
-"If Telegram, YouTube or WhatsApp не грузятся — это решаемо. Порядок простой:\n\n"
-"1️⃣ Установите отдельный VPN-клиент: Happ или v2rayNG на Android, Streisand или V2Box на iPhone.\n"
-"2️⃣ Импортируйте подписку и включите VPN.\n"
-"3️⃣ Только после этого открывайте Telegram, YouTube, WhatsApp — трафик пойдёт через защищённый канал.\n\n"
-"В подписке 7 маршрутов: несколько серверов, разные порты и протоколы (Reality, XHTTP, MTProto). "
-"Если один маршрут ограничен вашей сетью — переключитесь на следующий в клиенте, это займёт секунду.\n\n"
-"Подписка обновляется автоматически каждые 2 часа. Оплата — Telegram Stars, без банковских карт.\n\n"
-"Страница подключения: https://vpn-bot-production-8de0ead2.up.railway.app/open-client")
+GUIDE_VERSION = "1.0.5"
+GUIDE_HTML = ("<b>🛡 Защищённый доступ — подключение</b>\n\n"
+"<b>Android</b>\n"
+"1️⃣ Скачайте наш клиент: https://vpn-bot-production-8de0ead2.up.railway.app/download\n"
+"2️⃣ В боте откройте /device и нажмите «Открыть и привязать».\n"
+"3️⃣ В приложении нажмите большую кнопку подключения и разрешите Android создать VPN.\n\n"
+"Клиент получает несколько Reality/XHTTP-маршрутов и автоматически выбирает живой по задержке. "
+"Переключать сервер вручную обычно не требуется.\n\n"
+"<b>iPhone и другие устройства</b>\n"
+"Откройте страницу https://vpn-bot-production-8de0ead2.up.railway.app/open-client и выберите совместимое приложение.\n\n"
+"Если уже включён Proton VPN или другой VPN, Android попросит отключить его: одновременно работает только один VPN.\n\n"
+"Оплата — Telegram Stars. Состояние серверов: /status")
 
 async def publish_guide_once(bot: Bot):
     """Публикует инструкцию подключения в канал один раз (отметка в БД)."""
@@ -1852,18 +1927,25 @@ async def publish_guide_once(bot: Bot):
         with db() as c:
             c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
             row = c.execute("SELECT v FROM meta WHERE k=?", ("guide_published",)).fetchone()
-            if row:
+            if row and row["v"] == GUIDE_VERSION:
                 return
     except Exception as e:
         log.warning("guide meta check failed: %s", e)
         return
     try:
-        await bot.send_message(int(CHANNEL_ID), GUIDE_HTML, parse_mode=ParseMode.HTML,
-                               disable_web_page_preview=True)
-        with db() as c:
-            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
-                      ("guide_published", str(int(time.time()))))
-        log.info("guide published to channel %s", CHANNEL_ID)
+        sent = 0
+        for channel_id in dict.fromkeys(CHANNEL_IDS):
+            try:
+                await bot.send_message(int(channel_id), GUIDE_HTML, parse_mode=ParseMode.HTML,
+                                       disable_web_page_preview=True)
+                sent += 1
+            except Exception as e:
+                log.warning("guide publish failed channel=%s: %s", channel_id, e)
+        if sent:
+            with db() as c:
+                c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+                          ("guide_published", GUIDE_VERSION))
+        log.info("guide version %s published to %s channel(s)", GUIDE_VERSION, sent)
     except Exception as e:
         log.warning("guide publish failed: %s", e)
 
@@ -1879,6 +1961,7 @@ async def setup_webapp(bot: Bot):
         BotCommand(command="start", description="Попробовать"),
         BotCommand(command="app", description="Тарифы и оплата"),
         BotCommand(command="my", description="Моя подписка"),
+        BotCommand(command="device", description="Скачать и привязать Android-клиент"),
         BotCommand(command="speed", description="Замерить скорость"),
         BotCommand(command="node", description="Выбрать сервер"),
         BotCommand(command="status", description="Статус серверов"),
