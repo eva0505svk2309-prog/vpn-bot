@@ -1857,7 +1857,7 @@ async def status_page(request):
         "updated":ROUTE_HEALTH.get("updated"),"checks":ROUTE_HEALTH.get("checks")})
 
 # ---------------- Мониторинг ----------------
-WATCH_HOST = os.getenv("WATCH_HOST", "")     # host, который пингуем (пусто = self)
+WATCH_HOST = os.getenv("WATCH_HOST", "")     # опциональный внешний host; основная проверка всегда локальная
 WATCH_INTERVAL = int(os.getenv("WATCH_INTERVAL", "300"))
 WATCH_STATE = {"last_ok": 0, "last_error": "", "fails": 0, "checks": 0}
 
@@ -1874,9 +1874,9 @@ def _get_session():
 
 async def _watch_once():
     """Проверить, что сайт и ключевые эндпоинты отвечают."""
-    host = WATCH_HOST or os.getenv("RAILWAY_PUBLIC_DOMAIN", "")
-    url = f"https://{host}/health" if host else \
-          f"http://127.0.0.1:{os.getenv('PORT', '8080')}/health"
+    # Внутренний watchdog проверяет сам процесс через localhost. Проверка публичного
+    # домена при рестарте Railway давала ложный 502 и могла тревожить администратора.
+    url = f"http://127.0.0.1:{os.getenv('PORT', '8080')}/health"
     try:
         async with _get_session().get(url, timeout=aiohttp_session.ClientTimeout(total=15)) as r:
             body = await r.text()
@@ -1933,26 +1933,31 @@ async def publish_guide_once(bot: Bot):
     try:
         with db() as c:
             c.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
-            row = c.execute("SELECT v FROM meta WHERE k=?", ("guide_published",)).fetchone()
-            if row and row["v"] == GUIDE_VERSION:
+            pending = []
+            for channel_id in dict.fromkeys(CHANNEL_IDS):
+                key = "guide_published:" + str(channel_id)
+                row = c.execute("SELECT v FROM meta WHERE k=?", (key,)).fetchone()
+                if not row or row["v"] != GUIDE_VERSION:
+                    pending.append(channel_id)
+            if not pending:
+                log.info("guide version %s already published to all channels", GUIDE_VERSION)
                 return
     except Exception as e:
         log.warning("guide meta check failed: %s", e)
         return
     try:
         sent = 0
-        for channel_id in dict.fromkeys(CHANNEL_IDS):
+        for channel_id in pending:
             try:
                 await bot.send_message(int(channel_id), GUIDE_HTML, parse_mode=ParseMode.HTML,
                                        disable_web_page_preview=True)
+                with db() as c:
+                    c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+                              ("guide_published:" + str(channel_id), GUIDE_VERSION))
                 sent += 1
             except Exception as e:
                 log.warning("guide publish failed channel=%s: %s", channel_id, e)
-        if sent:
-            with db() as c:
-                c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
-                          ("guide_published", GUIDE_VERSION))
-        log.info("guide version %s published to %s channel(s)", GUIDE_VERSION, sent)
+        log.info("guide version %s published to %s/%s pending channel(s)", GUIDE_VERSION, sent, len(pending))
     except Exception as e:
         log.warning("guide publish failed: %s", e)
 
