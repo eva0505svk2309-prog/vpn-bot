@@ -13,6 +13,7 @@ import re, hashlib
 import os, json, time, base64, uuid, sqlite3, logging, asyncio
 from promo import (safe_text, parse_src, seed_posts, CONTENT_PLAN,  # noqa: E402
                    lead_text, LEAD_MAGNETS, LEAD_SRC)
+import external  # noqa: E402
 import html
 import traceback
 from aiogram import Bot, Dispatcher, Router, F
@@ -414,6 +415,20 @@ async def cb_receipt_simple(message, bot: Bot):
                          parse_mode=ParseMode.HTML)
 
 
+@router.callback_query(F.data == "support")
+async def cb_support(call):
+    """Кнопка поддержки: ведёт в чат саппорта и в лид-магнит с разбором."""
+    await call.answer()
+    su = SUPPORT_USER or os.getenv("BOT_USERNAME", "zashishchenny_dostup_bot")
+    await call.message.answer(
+        "<b>Поддержка</b>\n\n"
+        "Напишите, что произошло: устройство, сеть (Wi-Fi или мобильная), "
+        "во сколько и что показывает приложение.\n\n"
+        f"Чат поддержки: @{su}\n\n"
+        "Пока ждёте — памятка «значок горит, а трафика нет»: /lead diagnostics",
+        parse_mode=ParseMode.HTML)
+
+
 @router.callback_query(F.data == "receipt")
 async def cb_receipt(call, bot: Bot):
     await call.answer("Заявка отправлена")
@@ -431,7 +446,11 @@ async def cmd_my(message):
     u = get_user(message.from_user.id)
     st, until = state_of(u)
     if st == "none":
-        await message.answer("Доступа пока нет. Нажмите «Попробовать» или выберите тариф.",
+        u = get_user(message.from_user.id)
+        was_trial = bool(u.get("trial_used"))
+        head = ("Пробный период завершён — доступ отключён.\n\n"
+                if was_trial else "Доступа пока нет.\n\n")
+        await message.answer(head + "Продлите доступ — подписка и маршруты остаются теми же.",
                              parse_mode=ParseMode.HTML, reply_markup=kb_plans(message.from_user.id)); return
     days = max(0, (until - int(time.time())) // 86400)
     label = "Оплаченная подписка" if st == "active" else "Пробный период"
@@ -613,18 +632,29 @@ async def cb_trial(call):
     if not await provision(call.from_user.id):
         await call.message.answer("⚠️ Не удалось завести подключение на сервере — попробуйте ещё раз через минуту "
                                   "или напишите в /support.")
+    # Триальная воронка: сразу показываем тарифы. Раньше после триала кнопок
+    # покупки не было вообще — шаг к оплате терялся, отсюда 0 оплат.
+    plan_kb = []
+    for k, (stars, days, name) in PLANS.items():
+        plan_kb.append([InlineKeyboardButton(text=f"{name} — {stars} ⭐", callback_data=f"pay:{k}")])
+    plan_kb.append([
+        InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}"),
+        InlineKeyboardButton(text="⚡ Проверить скорость", callback_data="speed"),
+    ])
+    plan_kb.append([
+        InlineKeyboardButton(text="📖 Инструкция (без Telegram)", url=f"https://{SUB_HOST}/?uid={u['uuid']}"),
+        InlineKeyboardButton(text="🛟 Поддержка", callback_data="support"),
+    ])
     await call.message.answer(
-        "Готово! Подписка:\n<code>" + sub_url(u["uuid"]) + "</code>\n\n"
+        "<b>Готово — доступ активирован</b>\n"
+        "Подписка:\n<code>" + sub_url(u["uuid"]) + "</code>\n\n"
+        f"Пробный период: {TRIAL_HOURS} ч ({TRIAL_GB} ГБ).\n\n"
         "<b>Android</b> — Happ или v2rayNG: «Подписки» → «+» → вставить ссылку\n"
         "<b>iOS</b> — Streisand: добавить подписку\n"
         "<b>Windows/Mac</b> — NekoBox / ClashMeta: «Подписки»\n\n"
-        "Не подключается — напишите в /support.",
+        "Триал закончится — доступ пропадёт. Продлить можно прямо здесь:",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}")],
-            [InlineKeyboardButton(text="📖 Инструкция (без Telegram)", url=f"https://{SUB_HOST}/?uid={u['uuid']}"),
-             InlineKeyboardButton(text="📢 Канал", url=CHANNEL_URL)],
-        ]))
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=plan_kb))
 
 @router.callback_query(F.data == "speed")
 async def cb_speed(call):
@@ -729,6 +759,66 @@ async def on_pay(message, bot: Bot):
         f"Оплачено! Доступ до <b>{time.strftime('%d.%m.%Y', time.localtime(until))}</b>.\n\n"
         f"Подписка:\n<code>{sub_url(u['uuid'])}</code>",
         parse_mode=ParseMode.HTML)
+
+@router.message(Command("plan"))
+async def cmd_plan(message):
+    """Админ: план внешнего трафика — площадки и готовые тексты."""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    lines = ["<b>Площадки внешнего трафика</b>"]
+    for p in external.PLATFORMS:
+        lines.append("• %s (tier %d) — %s" % (p["name"], p["tier"], ", ".join(p["topics"][:3])))
+    lines.append("\n<b>Шаблоны экспертных ответов</b>")
+    for t in external.ANSWER_TEMPLATES:
+        lines.append("• %s — %s" % (t["id"], ", ".join(t["match"][:3])))
+    lines.append("\n<b>Готовые посты</b>")
+    for t in external.POST_TEMPLATES:
+        lines.append("• %s" % t["id"])
+    lines.append("\nВсе тексты проходят стоп-лист: /plan_text <id>")
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("plan_text"))
+async def cmd_plan_text(message):
+    """Админ: выдать текст внешнего поста или шаблона ответа."""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("Формат: /plan_text <id>"); return
+    key = parts[1].strip()
+    text = None
+    for t in external.POST_TEMPLATES:
+        if t["id"] == key:
+            text = t["text"]; break
+    if text is None:
+        for t in external.ANSWER_TEMPLATES:
+            if t["id"] == key:
+                text = t["text"]; break
+    if text is None:
+        await message.answer("Не найдено. Список: /plan"); return
+    ok, reason = safe_text(text)
+    if not ok:
+        await message.answer("Заблокировано стоп-листом: %s" % reason); return
+    await message.answer(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+
+@router.message(Command("match"))
+async def cmd_match(message):
+    """Подобрать шаблон экспертного ответа под текст вопроса."""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("Формат: /match <текст вопроса>"); return
+    t = external.match_template(parts[1])
+    if not t:
+        await message.answer("Подходящего шаблона нет — отвечаем по существу без шаблона."); return
+    ok, reason = safe_text(t["text"])
+    if not ok:
+        await message.answer("Заблокировано стоп-листом: %s" % reason); return
+    await message.answer(t["text"], parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
 
 @router.message(Command("post"))
 async def cmd_post(message):
@@ -2322,6 +2412,10 @@ async def publish_guide_once(bot: Bot):
 # ---------------- Контент-машина ----------------
 PROMO_TICK = int(os.getenv("PROMO_TICK", "300"))          # как часто проверять очередь, сек
 STATUS_TICK = int(os.getenv("STATUS_TICK", "86400"))       # интервал статус-поста, сек
+# Свои каналы пока без подписчиков: автопостинг в них по умолчанию выключен.
+# Основной канал привлечения — внешние площадки (см. external.py).
+OWN_CHANNEL_POSTS = os.getenv("OWN_CHANNEL_POSTS", "0") == "1"
+CONTENT_SEED = os.getenv("CONTENT_SEED", "0") == "1"
 STATUS_LAST = {"ts": 0}
 
 
@@ -2383,7 +2477,7 @@ async def publish_queued_posts(bot: Bot):
 
 async def publish_status_post(bot: Bot):
     """Ежедневный статус-пост в инженерный канал."""
-    if os.getenv("STATUS_POST", "1") != "1":
+    if os.getenv("STATUS_POST", "0") != "1" or not OWN_CHANNEL_POSTS:
         return
     now = int(time.time())
     if now - STATUS_LAST["ts"] < STATUS_TICK:
@@ -2408,13 +2502,14 @@ async def publish_status_post(bot: Bot):
 
 async def promo_loop(bot: Bot):
     """Единый цикл контент-машины: очередь постов + ежедневный статус."""
-    try:
-        with db() as c:
-            added = seed_posts(c, CHANNEL_MAP)
-        if added:
-            log.info("content plan seeded: %d posts", added)
-    except Exception as e:
-        log.warning("content plan seed failed: %s", e)
+    if CONTENT_SEED:
+        try:
+            with db() as c:
+                added = seed_posts(c, CHANNEL_MAP)
+            if added:
+                log.info("content plan seeded: %d posts", added)
+        except Exception as e:
+            log.warning("content plan seed failed: %s", e)
     while True:
         try:
             await publish_queued_posts(bot)
@@ -2493,14 +2588,88 @@ async def notify_expiring(bot: Bot):
         log.info("expiry notifications sent: %s", sent)
 
 
+TRIAL_NOTIFIED = set()
+
+
+async def notify_trial_expiring(bot: Bot):
+    """Напоминание за 2 часа до конца пробного периода + предложение продлить.
+    Раньше напоминание было только для оплаченных подписок, поэтому триал
+    тихо истекал и пользователь уходил без оплаты."""
+    now = int(time.time())
+    horizon = now + 2 * 3600
+    rows = db().execute(
+        "SELECT uid, uuid, trial_until FROM users WHERE trial_until > 0 AND trial_until <= ? "
+        "AND (sub_until IS NULL OR sub_until <= ?)", (horizon, now)).fetchall()
+    sent = 0
+    for r in rows:
+        uid = r["uid"]
+        key = (uid, r["trial_until"])
+        if key in TRIAL_NOTIFIED:
+            continue
+        TRIAL_NOTIFIED.add(key)
+        try:
+            u = get_user(uid)
+            if state_of(u)[0] != "trial":
+                continue
+            left = max(1, (r["trial_until"] - now) // 60)
+            rows_kb = []
+            for k, (stars, days, name) in PLANS.items():
+                rows_kb.append([InlineKeyboardButton(text=f"{name} — {stars} ⭐",
+                                                     callback_data=f"pay:{k}")])
+            rows_kb.append([InlineKeyboardButton(text="🎁 Ещё +1 день по ссылке другу",
+                                                 url=f"https://t.me/{os.getenv('BOT_USERNAME','vpn_bot')}?start=ref_{uid}")])
+            await bot.send_message(uid, (
+                "<b>Пробный период заканчивается</b>\n"
+                f"Осталось {left} мин. После этого подключение перестанет работать.\n\n"
+                "Продлите доступ — все маршруты и подписка останутся в силе."),
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows_kb))
+            sent += 1
+        except Exception as e:
+            log.warning("trial notify failed uid=%s: %s", uid, e)
+    if sent:
+        log.info("trial expiry notifications sent: %s", sent)
+
+
+async def notify_trial_expired(bot: Bot):
+    """Сообщение после окончания триала: что произошло и как вернуться."""
+    now = int(time.time())
+    rows = db().execute(
+        "SELECT uid, uuid, trial_until FROM users WHERE trial_until > 0 AND trial_until <= ? "
+        "AND (sub_until IS NULL OR sub_until <= ?)", (now, now)).fetchall()
+    for r in rows:
+        key = (r["uid"], r["trial_until"], "expired")
+        if key in TRIAL_NOTIFIED:
+            continue
+        TRIAL_NOTIFIED.add(key)
+        try:
+            u = get_user(r["uid"])
+            if state_of(u)[0] != "none":
+                continue
+            rows_kb = [[InlineKeyboardButton(text=f"{name} — {stars} ⭐", callback_data=f"pay:{k}")]
+                       for k, (stars, days, name) in PLANS.items()]
+            rows_kb.append([InlineKeyboardButton(text="🛟 Поддержка", callback_data="support")])
+            await bot.send_message(r["uid"], (
+                "<b>Пробный период завершён</b>\n\n"
+                "Подключение отключено — это не поломка. Продлите доступ, и всё "
+                "заработает без переустановки: подписка и маршруты те же самые.\n\n"
+                "Если что-то не сработает — напишите в поддержку, разберёмся."),
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows_kb))
+        except Exception as e:
+            log.warning("trial expired msg failed uid=%s: %s", r["uid"], e)
+
+
 async def notify_loop(bot: Bot):
     """Раз в 6 часов проверяем окончание доступа."""
     while True:
         try:
             await notify_expiring(bot)
+            await notify_trial_expiring(bot)
+            await notify_trial_expired(bot)
         except Exception as e:
             log.warning("notify loop error: %s", e)
-        await asyncio.sleep(6 * 3600)
+        await asyncio.sleep(1800)
 
 
 async def daily_report(bot: Bot):
