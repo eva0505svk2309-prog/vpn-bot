@@ -923,21 +923,29 @@ def _client_outbounds(nodes, uuid_):
     return outs
 
 
-def build_xray_config(uid, uuid_):
+def build_xray_config(uid, uuid_, route=None):
     """Готовый конфиг Xray для нашего клиента.
 
-    Раньше отдавался один-единственный Reality-маршрут: если он оказывался
-    зарезан у провайдера, приложение оставалось без связи. Теперь в конфиге
-    все рабочие маршруты, а балансировщик Xray сам переключает их.
+    Важно: в клиенте стоит лёгкое ядро (AndroidLibXrayLite), где нет
+    observatory/balancer. Если отдать конфиг с балансировщиком, маршрут
+    не разрешается — трафик не идёт, хотя значок VPN горит. Поэтому
+    конфиг всегда содержит ОДИН маршрут, а переключение делает клиент:
+    он перебирает маршруты по списку routes и берёт тот, который заработал.
     """
     nodes = [n for n in ordered_nodes(uid)
              if n.get("type") in ("reality", "xhttp")]
-    outs = _client_outbounds(nodes, uuid_)
+    if not nodes:
+        return None, None, []
+    routes = [str(n.get("name")) for n in nodes]
+    chosen = None
+    if route:
+        chosen = next((n for n in nodes if str(n.get("name")) == route), None)
+    if chosen is None:
+        chosen = best_reality_node(uid) or nodes[0]
+    outs = _client_outbounds([chosen], uuid_)
     if not outs:
-        return None, None
-    primary = best_reality_node(uid)
-    name = str(primary.get("name")) if primary else "маршрут"
-    tags = [o["tag"] for o in outs]
+        return None, None, routes
+    name = str(chosen.get("name"))
     cfg = {
         "log": {"loglevel": "warning"},
         "inbounds": [{
@@ -952,24 +960,15 @@ def build_xray_config(uid, uuid_):
             {"tag": "direct", "protocol": "freedom", "settings": {}},
             {"tag": "block", "protocol": "blackhole", "settings": {}},
         ],
-        "observatory": {
-            "subjectSelector": tags,
-            "probeURL": "https://www.gstatic.com/generate_204",
-            "probeInterval": "3m",
-            "enableConcurrency": True,
-        },
+        # Никаких balancers: первый аутбаунд = маршрут по умолчанию.
         "routing": {
-            "balancers": [{
-                "tag": "bal",
-                "selector": tags,
-                "strategy": {"type": "leastPing"},
-            }],
+            "domainStrategy": "AsIs",
             "rules": [
-                {"type": "field", "inboundTag": ["tun"], "balancerTag": "bal"},
+                {"type": "field", "inboundTag": ["tun"], "outboundTag": outs[0]["tag"]},
             ],
         },
     }
-    return cfg, name
+    return cfg, name, routes
 
 
 # ---------------- Веб: разрыв замкнутого круга ----------------
@@ -1783,6 +1782,32 @@ async def nodes_api(request):
                                   "error": str(e)[:200]})
 
 async def speed_api(request):
+    """GET /api/speed — задержки до нод; ?download=1 отдаёт тестовый поток для честного замера."""
+    if request.query.get("download") == "1":
+        size = 1024 * 1024
+        try:
+            size = int(request.query.get("size", str(size)))
+        except Exception:
+            pass
+        size = max(64 * 1024, min(size, 8 * 1024 * 1024))
+        # Случайные байты: сжатие не искажает замер.
+        chunk = os.urandom(64 * 1024)
+        count = size // len(chunk)
+
+        async def gen():
+            for _ in range(count):
+                yield chunk
+
+        resp = web.StreamResponse(status=200, headers={
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(chunk) * count),
+            "Cache-Control": "no-store",
+        })
+        await resp.prepare(request)
+        for _ in range(count):
+            await resp.write(chunk)
+        await resp.write_eof()
+        return resp
     rows = await rank_nodes()
     return web.json_response({"nodes": rows})
 
@@ -1833,18 +1858,24 @@ async def client_bootstrap_api(request):
     if not prov:
         return web.json_response({"ok": False, "error": "route provisioning failed"}, status=503)
     token = device_token(uid)
-    cfg, server = build_xray_config(uid, u["uuid"])
+    cfg, server, routes = build_xray_config(uid, u["uuid"])
     if not cfg:
         return web.json_response({"ok": False, "error": "no route"}, status=503)
     st, until = state_of(u)
     return web.json_response({"ok": True, "bootstrap": True, "config": cfg, "server": server,
+                              "routes": routes,
                               "until": until, "uid": uid, "days": 0, "plan": "Первичный доступ",
                               "ping": route_ping(server), "device": token, "uuid": u["uuid"]},
                              headers={"Cache-Control": "no-store"})
 
 async def client_config_api(request):
-    """GET /api/client-config?device=<token> — готовый Xray-конфиг для нашего клиента."""
+    """GET /api/client-config?device=<token>[&route=<имя маршрута>] — конфиг для клиента.
+
+    Клиент перебирает маршруты: если текущий не даёт трафика, он просит
+    следующий по имени. Так переживаем зарезанный у провайдера маршрут.
+    """
     token = request.query.get("device", "").strip()
+    route = request.query.get("route", "").strip()
     if not token:
         return web.json_response({"ok": False, "error": "no device token"}, status=400)
     uid = uid_by_device(token)
@@ -1872,10 +1903,10 @@ async def client_config_api(request):
     except Exception as e:
         log.error("client-config provision failed uid=%s: %s", uid, e)
         return web.json_response({"ok": False, "error": "route provisioning failed"}, status=503)
-    cfg, server = build_xray_config(uid, u["uuid"])
+    cfg, server, routes = build_xray_config(uid, u["uuid"], route=route)
     if not cfg:
         return web.json_response({"ok": False, "error": "no route"}, status=503)
-    return web.json_response({"ok": True, "config": cfg, "server": server,
+    return web.json_response({"ok": True, "config": cfg, "server": server, "routes": routes,
                               "until": until, "uid": uid,
                               "days": max(0, (until - int(time.time())) // 86400),
                               "plan": plan_of(uid),
