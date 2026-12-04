@@ -28,7 +28,7 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.8"
+APK_VERSION = "1.0.9"
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
 
@@ -1140,7 +1140,7 @@ hr{border:0;border-top:1px solid #232733;margin:16px 0}
 <div class="card" id="own-android">
 <h2>1. Android: наш клиент</h2>
 <p>В нём уже встроены автоматическая проверка и выбор рабочего маршрута. Ничего импортировать вручную не нужно.</p>
-<a class="btn ok" href="/download">Скачать «Защищённый доступ» 1.0.8</a>
+<a class="btn ok" href="/download">Скачать «Защищённый доступ» 1.0.9</a>
 </div>
 <div class="card">
 <h2>Другие устройства</h2>
@@ -2138,14 +2138,17 @@ async def watch_loop():
 
 
 # ---------------- Mini App: подключение к Telegram ----------------
-GUIDE_VERSION = "1.0.8"
+GUIDE_VERSION = "1.0.9"
 GUIDE_HTML = ("<b>🛡 Защищённый доступ — подключение</b>\n\n"
 "<b>Android</b>\n"
 f"1️⃣ Скачайте наш клиент: https://{SUB_HOST}/download\n"
 "2️⃣ В боте откройте /device и нажмите «Открыть и привязать».\n"
 "3️⃣ В приложении нажмите большую кнопку подключения и разрешите Android создать VPN.\n\n"
-"Клиент получает несколько Reality/XHTTP-маршрутов и автоматически выбирает живой по задержке. "
+"Клиент получает список маршрутов (Reality и XHTTP) и сам переключается на тот, который отвечает: "
+"если выбранный маршрут не даёт трафик, приложение автоматически берёт следующий. "
 "Переключать сервер вручную обычно не требуется.\n\n"
+"Сервис даёт защищённый канал до наших серверов. Он не усиливает радиосигнал и не работает, "
+"если мобильная сеть сама недоступна.\n\n"
 "<b>iPhone и другие устройства</b>\n"
 f"Откройте страницу https://{SUB_HOST}/open-client и выберите совместимое приложение.\n\n"
 "Если уже включён Proton VPN или другой VPN, Android попросит отключить его: одновременно работает только один VPN.\n\n"
