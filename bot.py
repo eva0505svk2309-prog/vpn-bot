@@ -294,7 +294,8 @@ def kb_plans(uid=None):
     rows.append([InlineKeyboardButton(text="🎁 Попробовать бесплатно", callback_data="trial")])
     rows.append([InlineKeyboardButton(text="📖 Как подключить (без Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
                  InlineKeyboardButton(text="⚡ Скорость серверов", callback_data="speed")])
-    rows.append([InlineKeyboardButton(text="📄 Оферта и правила", url=f"https://{SUB_HOST}/terms")])
+    rows.append([InlineKeyboardButton(text="🧾 Чек (НПД)", callback_data="receipt"),
+                 InlineKeyboardButton(text="📄 Оферта и правила", url=f"https://{SUB_HOST}/terms")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 # ---------------- Роутер ----------------
@@ -346,6 +347,52 @@ async def send_plan_invoice(uid, plan, message, bot: Bot = None):
         prices=[LabeledPrice(label=f"{name} доступа", amount=stars)],
     )
 
+RUB_PER_STAR = float(os.getenv("RUB_PER_STAR", "1.2"))  # курс Stars -> рубль для чека НПД
+
+
+async def cb_receipt_simple(message, bot: Bot):
+    """Заявка на чек НПД: уходит администратору, чек формируется вручную."""
+    uid = message.from_user.id
+    u = get_user(uid)
+    st, until = state_of(u)
+    if st == "none":
+        await message.answer("Сначала нужна оплата — заявка на чек появится после оплаты тарифа.",
+                             parse_mode=ParseMode.HTML); return
+    with db() as c:
+        rows = c.execute("SELECT plan, stars, ts FROM payments WHERE uid=? AND status='paid' "
+                         "ORDER BY ts DESC LIMIT 10", (uid,)).fetchall()
+    if not rows:
+        await message.answer("Оплат пока не было — заявка на чек появится после оплаты тарифа.",
+                             parse_mode=ParseMode.HTML); return
+    total_stars = sum(r["stars"] for r in rows)
+    total_rub = total_stars * RUB_PER_STAR
+    plan = rows[0]["plan"]
+    await bot.send_message(ADMIN_ID, (
+        "<b>Заявка на чек НПД</b>\n"
+        f"Telegram ID: {uid}\n"
+        f"Плательщик: {u.get('name') or '—'}\n"
+        f"Тариф: {plan}\n"
+        f"Сумма: {total_stars} ⭐ = {total_rub:.2f} ₽\n"
+        f"Оплат: {len(rows)}\n"
+        f"Период до: {time.strftime('%d.%m.%Y', time.localtime(until))}\n\n"
+        f"Чек формируется через «Мой налог» на ИНН исполнителя. Статус: в работе."),
+        parse_mode=ParseMode.HTML)
+    await message.answer("Заявка на чек отправлена. Чек (НПД) будет выдан в поддержку.",
+                         parse_mode=ParseMode.HTML)
+
+
+@router.callback_query(F.data == "receipt")
+async def cb_receipt(call, bot: Bot):
+    await call.answer("Заявка отправлена")
+    await cb_receipt_simple(call.message, bot)
+
+
+@router.message(Command("receipt"))
+async def cmd_receipt(message, bot: Bot):
+    """Заявка на чек НПД."""
+    await cb_receipt_simple(message, bot)
+
+
 @router.message(Command("my"))
 async def cmd_my(message):
     u = get_user(message.from_user.id)
@@ -364,7 +411,8 @@ async def cmd_my(message):
             [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}")],
             [InlineKeyboardButton(text="💳 Тарифы и оплата", url=f"https://{SUB_HOST}/app")],
             [InlineKeyboardButton(text="⚡ Проверить скорость", callback_data="speed"),
-             InlineKeyboardButton(text="📢 Канал сервиса", url=CHANNEL_URL)],
+             InlineKeyboardButton(text="🧾 Чек (НПД)", callback_data="receipt")],
+            [InlineKeyboardButton(text="📢 Канал сервиса", url=CHANNEL_URL)],
         ]))
 
 @router.message(Command("reprovision"))
@@ -1555,8 +1603,8 @@ async def analytics_api(request):
                         "WHERE status='paid' GROUP BY plan").fetchall()
     users = c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
     active = 0
-    for row in c.execute("SELECT uid, until_ts FROM users WHERE until_ts IS NOT NULL").fetchall():
-        if (row["until_ts"] or 0) > now:
+    for row in c.execute("SELECT uid, sub_until FROM users WHERE sub_until > 0").fetchall():
+        if (row["sub_until"] or 0) > now:
             active += 1
     trials = c.execute("SELECT COUNT(*) n FROM users WHERE trial_until IS NOT NULL").fetchone()["n"]
     # удержание: из платящих за 30 дней сколько продлились (совершили вторую оплату)
