@@ -281,9 +281,8 @@ async def rank_nodes():
 
 # ---------------- Тексты ----------------
 HELLO = ("<b>Защищённый доступ</b>\n\n"
-         "Личный шифрованный канал в интернет: стабильное соединение в сетях, "
-         "где обычный мобильный интернет работает плохо, и доступ к сервисам, "
-         "недоступным из вашей сети.\n\n"
+         "Персональное шифрованное подключение к серверам сервиса: стабильный "
+         "защищённый канал в сетях, где обычный мобильный интернет работает плохо.\n\n"
          "• Оплата в Telegram Stars, без карт\n"
          "• Установка за минуту, без регистрации\n"
          f"• Бесплатный триал {TRIAL_HOURS} ч ({TRIAL_GB} ГБ)\n\n"
@@ -305,7 +304,47 @@ router = Router()
 async def cmd_start(message, command: CommandObject):
     payload = (command.args or "").strip()
     if payload: register_ref(message.from_user.id, payload)
+    # Deep-link из Mini App: «Купить подписку» -> сразу счёт на выбранный тариф
+    if payload.startswith("buy_"):
+        plan = payload[4:].split("_")[0]
+        if plan in PLANS:
+            await send_plan_invoice(message.from_user.id, plan, message)
+            return
     await message.answer(HELLO, parse_mode=ParseMode.HTML, reply_markup=kb_plans(message.from_user.id))
+
+
+async def send_plan_invoice(uid, plan, message, bot: Bot = None):
+    """Выставляет счёт Stars за тариф. Общая точка для кнопок и deep-link."""
+    stars, days, name = PLANS[plan]
+    now = int(time.time())
+    with db() as c:
+        recent = c.execute(
+            "SELECT ts FROM payments WHERE uid=? AND plan=? AND status='paid' AND ts>?",
+            (uid, plan, now - 1800)).fetchone()
+        pending = c.execute(
+            "SELECT ts FROM invoices WHERE uid=? AND plan=? AND status='sent' AND ts>?",
+            (uid, plan, now - 600)).fetchone()
+    if recent:
+        u = get_user(uid)
+        await message.answer("Этот тариф уже оплачен — второй счёт выставлять не буду.\n\n"
+                             "Подписка:\n<code>{}</code>".format(sub_url(u["uuid"])), parse_mode=ParseMode.HTML)
+        return
+    if pending:
+        await message.answer("Счёт на этот тариф уже выставлен и ждёт оплаты. Проверьте сообщения с оплатой.")
+        return
+    with db() as c:
+        c.execute("INSERT INTO invoices(uid,plan,stars,ts,status) VALUES(?,?,?,?,?)",
+                  (uid, plan, stars, now, "sent"))
+    b = bot or globals().get("bot")
+    await b.send_invoice(
+        chat_id=uid,
+        title=name,
+        description=f"Доступ {name} к защищённому каналу",
+        payload=f"vpn_{plan}_{uid}",
+        provider_token="",
+        currency="XTR",
+        prices=[LabeledPrice(label=f"{name} доступа", amount=stars)],
+    )
 
 @router.message(Command("my"))
 async def cmd_my(message):
@@ -554,18 +593,7 @@ async def cb_pay(call, bot: Bot):
             "повторный счёт создавать не буду, чтобы не было двойного списания.")
         return
     await call.answer()
-    with db() as c:
-        c.execute("INSERT INTO invoices(uid,plan,stars,ts,status) VALUES(?,?,?,?,?)",
-                  (uid, plan, stars, now, "sent"))
-    await bot.send_invoice(
-        chat_id=call.from_user.id,
-        title=name,
-        description=f"Доступ {name} к защищённому каналу",
-        payload=f"vpn_{plan}_{call.from_user.id}",
-        provider_token="",            # для Stars не нужен
-        currency="XTR",
-        prices=[LabeledPrice(label=f"{name} доступа", amount=stars)],
-    )
+    await send_plan_invoice(call.from_user.id, plan, call.message, bot)
 
 @router.pre_checkout_query()
 async def pre_checkout(q):
@@ -979,6 +1007,20 @@ DOC_PAGES = {
     "reqs": ("Реквизиты исполнителя", "Кто оказывает услугу и как с ним связаться.", '<div class="card"><h2>Исполнитель</h2><p>__OPERATOR__</p><p>Режим налогообложения: НПД (налог на профессиональный доход). ИНН: __INN__</p></div>\n<div class="card"><h2>Связь</h2><p>Поддержка — через бот @zashishchenny_dostup_bot (команда /support). Официальный канал — @zashishchenny_dostup_official.</p></div>\n<div class="card"><h2>Документы сервиса</h2><ul>\n<li><a href="/offer">Оферта и правила использования</a></li>\n<li><a href="/privacy">Политика обработки персональных данных</a></li>\n<li><a href="/aup">Правила допустимого использования</a></li>\n<li><a href="/refund">Условия возврата</a></li>\n<li><a href="/support">Поддержка</a></li>\n<li><a href="/status">Состояние серверов</a></li>\n</ul></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
 }
 
+DOC_CSS = '<style>\n:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}\n*{box-sizing:border-box}\nbody{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}\n.wrap{max-width:680px;margin:0 auto;padding:28px 20px 64px}\nh1{font-size:25px;margin:0 0 6px}.lead{color:var(--mut);margin:0 0 22px}\n.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:18px;margin:0 0 14px}\n.card h2{font-size:17px;margin:0 0 8px}\n.card p{margin:0 0 10px;color:#c6cad1;font-size:15px}\n.card ul,.card ol{margin:6px 0;padding-left:20px;color:#c6cad1;font-size:15px}\n.card li{margin:4px 0}\na{color:var(--acc)}.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:13px;border-radius:11px;margin:12px 0 0;font-weight:600}\nsmall{color:var(--mut)}\n</style>'
+
+
+def doc_page_html(title, lead, body):
+    """Единый шаблон страницы документа (политика, AUP, возврат, поддержка, реквизиты)."""
+    return ('<!doctype html><html lang="ru"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>' + title + ' — Защищённый доступ</title>' + DOC_CSS +
+            '</head><body><div class="wrap">'
+            '<h1>' + title + '</h1><p class="lead">' + lead + '</p>' + body +
+            '<a class="btn" href="https://t.me/zashishchenny_dostup_bot">К боту</a>'
+            '</div></body></html>')
+
+
 OPERATOR_NAME = os.getenv("OPERATOR_NAME", "Самозанятый исполнитель")
 OPERATOR_INN = os.getenv("OPERATOR_INN", "указан в боте")
 
@@ -987,7 +1029,7 @@ def _doc_page(key):
     title, lead, body = DOC_PAGES[key]
     body = (body.replace("__OPERATOR__", OPERATOR_NAME)
                 .replace("__INN__", OPERATOR_INN))
-    return page(title, lead, body)
+    return doc_page_html(title, lead, body)
 
 
 async def doc_privacy(request):
@@ -1252,7 +1294,8 @@ h1{font-size:24px;margin:0 0 4px}.lead{color:var(--mut);margin:0 0 20px}
 .note{color:var(--mut);font-size:13px;margin-top:18px}
 .emergency{background:linear-gradient(135deg,#172338,#162b27);border:1px solid #2b5b50;border-radius:16px;padding:18px;margin:0 0 18px}
 .emergency h2{font-size:18px;margin:0 0 6px}.emergency p{color:#c6cad1;font-size:14px;margin:0 0 12px}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:12px;border-radius:11px;font-weight:700}.btn.secondary{background:#253143}.status{color:#9fe3c7;font-size:13px;margin-top:10px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.buy{display:inline-block;margin-top:8px;background:var(--acc);color:#fff;text-decoration:none;padding:9px 14px;border-radius:10px;font-size:14px;font-weight:600}.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:12px;border-radius:11px;font-weight:700}.btn.secondary{background:#253143}.status{color:#9fe3c7;font-size:13px;margin-top:10px}
 a{color:var(--acc)}
 </style></head><body><div class="wrap">
 <h1>Доступ</h1>
@@ -1277,7 +1320,9 @@ def mini_app_page(request):
     for key, (stars, days, name) in PLANS.items():
         rows.append(
             f'<div class="card"><div><div class="p">{html.escape(name)}</div>'
-            f'<div class="d">Полный доступ, все ноды</div></div>'
+            f'<div class="d">Полный доступ, все ноды</div>'
+            f'<a class="buy" href="https://t.me/{BOT_USERNAME or "zashishchenny_dostup_bot"}?start=buy_{key}">'
+            f'Купить подписку</a></div>'
             f'<div><div class="price">\u2b50 {stars}</div>'
             f'<div class="stars">{days} дн.</div></div></div>')
     page = MINI_APP_HTML.replace("__PLANS__", "\n".join(rows))
@@ -2091,6 +2136,87 @@ async def setup_webapp(bot: Bot):
         log.warning("set commands failed: %s", e)
 
 
+NOTIFIED = set()  # uid -> отметка о последней отправке напоминания
+
+async def notify_expiring(bot: Bot):
+    """Напоминание об окончании оплаченного доступа + предложение продлить."""
+    now = int(time.time())
+    horizon = now + 3 * 86400
+    rows = db().execute(
+        "SELECT uid, uuid, sub_until FROM users WHERE sub_until > 0 AND sub_until <= ?",
+        (horizon,)).fetchall()
+    sent = 0
+    for r in rows:
+        uid = r["uid"]
+        left = max(0, (r["sub_until"] - now) // 86400)
+        key = (uid, r["sub_until"])
+        if key in NOTIFIED:
+            continue
+        NOTIFIED.add(key)
+        try:
+            u = get_user(uid)
+            st, until = state_of(u)
+            if st != "active":
+                continue
+            rows_kb = []
+            for k, (stars, days, name) in PLANS.items():
+                rows_kb.append([InlineKeyboardButton(text=f"{name} — {stars} ⭐",
+                                                     callback_data=f"pay:{k}")])
+            rows_kb.append([InlineKeyboardButton(text="📢 Канал", url=CHANNEL_URL)])
+            await bot.send_message(uid, (
+                "<b>Доступ заканчивается</b>\n"
+                f"Осталось {left} дн. (до {time.strftime('%d.%m.%Y', time.localtime(r['sub_until']))}).\n\n"
+                "Продлите подписку — доступ и все маршруты останутся в силе, "
+                "новый период начнётся сразу после оплаты."),
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows_kb))
+            sent += 1
+        except Exception as e:
+            log.warning("expiry notify failed uid=%s: %s", uid, e)
+    if sent:
+        log.info("expiry notifications sent: %s", sent)
+
+
+async def notify_loop(bot: Bot):
+    """Раз в 6 часов проверяем окончание доступа."""
+    while True:
+        try:
+            await notify_expiring(bot)
+        except Exception as e:
+            log.warning("notify loop error: %s", e)
+        await asyncio.sleep(6 * 3600)
+
+
+async def daily_report(bot: Bot):
+    """Ежедневный отчёт админу: аналитика сервиса."""
+    while True:
+        try:
+            c = db()
+            now = int(time.time())
+            day = 86400
+            paid = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments "
+                             "WHERE status='paid' AND ts>=?", (now - day,)).fetchone()
+            ref = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments "
+                            "WHERE status='refunded' AND ts>=?", (now - day,)).fetchone()
+            active = sum(1 for r in c.execute("SELECT sub_until FROM users WHERE sub_until > ?",
+                                              (now,)).fetchall())
+            trials = c.execute("SELECT COUNT(*) n FROM users WHERE trial_used=1").fetchone()["n"]
+            total_u = c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+            live = sum(1 for r in (ROUTE_HEALTH.get("rows") or {}).values() if r.get("ok"))
+            await bot.send_message(ADMIN_ID, (
+                "<b>Сводка за сутки</b>\n"
+                f"Оплат: {paid['n']} на {paid['s']} ⭐\n"
+                f"Возвратов: {ref['n']} на {ref['s']} ⭐\n"
+                f"Активных подписок: {active}\n"
+                f"Триалов выдано: {trials} (всего юзеров: {total_u})\n"
+                f"Живых маршрутов: {live}/{len(_load_nodes())}\n"
+                f"Аналитика: https://{SUB_HOST}/api/analytics"),
+                parse_mode=ParseMode.HTML)
+        except Exception as e:
+            log.warning("daily report error: %s", e)
+        await asyncio.sleep(24 * 3600)
+
+
 async def main():
     init_db()
     app = build_app()
@@ -2110,6 +2236,8 @@ async def main():
     asyncio.create_task(route_health_loop())
     asyncio.create_task(setup_webapp(bot))
     asyncio.create_task(publish_guide_once(bot))
+    asyncio.create_task(notify_loop(bot))
+    asyncio.create_task(daily_report(bot))
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
