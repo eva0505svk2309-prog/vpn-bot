@@ -14,6 +14,7 @@ import os, json, time, base64, uuid, sqlite3, logging, asyncio
 from promo import (safe_text, parse_src, seed_posts, CONTENT_PLAN,  # noqa: E402
                    lead_text, LEAD_MAGNETS, LEAD_SRC)
 import external  # noqa: E402
+import promo_codes  # noqa: E402
 import html
 import traceback
 from aiogram import Bot, Dispatcher, Router, F
@@ -144,6 +145,14 @@ def init_db():
         # Атрибуция источников трафика: uid -> код источника из deep-link.
         c.execute("""CREATE TABLE IF NOT EXISTS attrib(
             uid INTEGER PRIMARY KEY, src TEXT, ts INTEGER)""")
+        # Промокоды: код -> срок -> лимит применений. Сам код не храним, только хэш.
+        c.execute("""CREATE TABLE IF NOT EXISTS promo_codes(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT UNIQUE,
+            ptype TEXT, hours INTEGER, total INTEGER DEFAULT 1, used INTEGER DEFAULT 0,
+            expires_at INTEGER DEFAULT 0, note TEXT DEFAULT '', created INTEGER)""")
+        c.execute("""CREATE TABLE IF NOT EXISTS promo_used(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT, uid INTEGER,
+            ts INTEGER, UNIQUE(code_hash, uid))""")
 
 def get_user(uid):
     with db() as c:
@@ -759,6 +768,49 @@ async def on_pay(message, bot: Bot):
         f"Оплачено! Доступ до <b>{time.strftime('%d.%m.%Y', time.localtime(until))}</b>.\n\n"
         f"Подписка:\n<code>{sub_url(u['uuid'])}</code>",
         parse_mode=ParseMode.HTML)
+
+@router.message(Command("promogen"))
+async def cmd_promogen(message):
+    """Админ: сгенерировать промокоды. /promogen <тип> <количество> [срок_жизни_ч]"""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    parts = (message.text or "").split()
+    ptype = parts[1] if len(parts) > 1 else "d7"
+    if ptype not in promo_codes.PROMO_TYPES:
+        await message.answer("Типы: " + ", ".join(promo_codes.PROMO_TYPES.keys())); return
+    cnt = int(parts[2]) if len(parts) > 2 else 1
+    cnt = max(1, min(cnt, 50))
+    ttl = int(parts[3]) if len(parts) > 3 else 0
+    hours, total, label = promo_codes.PROMO_TYPES[ptype]
+    made = []
+    with db() as c:
+        for _ in range(cnt):
+            code, _id = promo_codes.make_promo(c, ptype=ptype, total=total, expires_in=ttl)
+            made.append(code)
+    await message.answer(
+        "<b>Промокоды готовы</b>\n\n" + "\n".join(made) +
+        f"\n\nТип: {label}. Применений на код: {total}." +
+        (f" Срок жизни кода: {ttl} ч." if ttl else " Код бессрочный."),
+        parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("promolist"))
+async def cmd_promolist(message):
+    """Админ: сводка по промокодам — сколько выдано, активировано."""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    with db() as c:
+        rows = c.execute(
+            "SELECT ptype, COUNT(*) n, SUM(used) u, SUM(total) t FROM promo_codes "
+            "GROUP BY ptype").fetchall()
+        total_codes = c.execute("SELECT COUNT(*) n FROM promo_codes").fetchone()["n"]
+        red = c.execute("SELECT COUNT(*) n FROM promo_used").fetchone()["n"]
+    lines = ["<b>Промокоды</b>", f"Всего кодов: {total_codes}. Активаций: {red}.", ""]
+    for r in rows:
+        label = promo_codes.PROMO_TYPES.get(r["ptype"], (0, 0, r["ptype"]))[2]
+        lines.append("• %s — кодов %d, использовано %s из %s" % (label, r["n"], r["u"] or 0, r["t"] or 0))
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
 
 @router.message(Command("plan"))
 async def cmd_plan(message):
@@ -2053,6 +2105,43 @@ async def client_bootstrap_api(request):
                               "ping": route_ping(server), "device": token, "uuid": u["uuid"]},
                              headers={"Cache-Control": "no-store"})
 
+async def promo_redeem_api(request):
+    """POST /api/promo/redeem — активация промокода из приложения.
+
+    Тело: {"device": "<токен устройства>", "code": "<код>"}.
+    Продлевает доступ того устройства, которое активирует код.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad json"}, status=400)
+    token = str(body.get("device", "")).strip()
+    code = str(body.get("code", "")).strip()
+    if not token or not code:
+        return web.json_response({"ok": False, "error": "device and code required"}, status=400)
+    uid = uid_by_device(token)
+    if uid is None:
+        return web.json_response({"ok": False, "error": "unknown device"}, status=404)
+    with db() as c:
+        ok, msg, hours, label = promo_codes.redeem(c, code, uid)
+        if not ok:
+            return web.json_response({"ok": False, "error": msg}, status=400)
+        # Продлеваем доступ: к текущему сроку или, если его нет, от текущего момента.
+        u = get_user(uid)
+        now = int(time.time())
+        base = max(u.get("sub_until", 0), now)
+        until = base + hours * 3600
+        set_user(uid, sub_until=until)
+        try:
+            await provision(uid)
+        except Exception as e:
+            log.warning("promo provision failed uid=%s: %s", uid, e)
+    days = (until - now) // 86400
+    return web.json_response({"ok": True, "message": msg, "until": until, "days": days,
+                              "plan": label},
+                             headers={"Cache-Control": "no-store"})
+
+
 async def client_config_api(request):
     """GET /api/client-config?device=<token>[&route=<имя маршрута>] — конфиг для клиента.
 
@@ -2186,6 +2275,7 @@ def build_app():
     app.router.add_get("/api/grant", grant_api)
     app.router.add_get("/api/member/check", member_check_api)
     app.router.add_get("/api/client-bootstrap", client_bootstrap_api)
+    app.router.add_post("/api/promo/redeem", promo_redeem_api)
     app.router.add_get("/api/client-config", client_config_api)
     app.router.add_get("/api/payments/history", payments_history_api)
     app.router.add_get("/api/purge", purge_api)
