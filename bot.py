@@ -11,7 +11,9 @@ import re, hashlib
   NPD_INN, NPD_TOKEN, NPD_CERT_PATH, NPD_CERT_PASS (для чеков НПД)
 """
 import os, json, time, base64, uuid, sqlite3, logging, asyncio
-from promo import safe_text, parse_src, seed_posts, CONTENT_PLAN  # noqa: E402, html
+from promo import (safe_text, parse_src, seed_posts, CONTENT_PLAN,  # noqa: E402
+                   lead_text, LEAD_MAGNETS, LEAD_SRC)
+import html
 import traceback
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import Command, CommandObject
@@ -268,7 +270,13 @@ def register_ref(uid, payload):
     u = get_user(uid)
     if u.get("ref"): return
     set_user(uid, ref=str(inv))
-    # бонус пригласившему — только после первой оплаты приглашённого (в on_pay)
+    # Приглашённый получает +1 день сразу. Бонус пригласившему (+7 дней за 3 друзей)
+    # начисляется после первой оплаты приглашённого — в on_pay.
+    try:
+        grant_days(uid, 1)
+        log.info("ref bonus +1d to invitee uid=%s inviter=%s", uid, inv)
+    except Exception as e:
+        log.warning("ref invitee bonus failed: %s", e)
 
 # ---------------- Скорость до нод ----------------
 async def probe_node(host, port=443, timeout=4.0, rounds=2):
@@ -772,13 +780,38 @@ async def cmd_app(message, bot: Bot):
         ]))
 
 
+@router.message(Command("lead"))
+async def cmd_lead(message):
+    """Выдаёт полезную памятку. Каждая памятка помечена своим кодом источника."""
+    args = (message.text or "").split(maxsplit=1)
+    key = args[1].strip() if len(args) > 1 else ""
+    if key not in LEAD_MAGNETS:
+        await message.answer(
+            "Доступные памятки: " + ", ".join(LEAD_MAGNETS.keys()) + "\n"
+            "Формат: /lead <код>", parse_mode=ParseMode.HTML)
+        return
+    text = lead_text(key)
+    if not text:
+        await message.answer("Памятка временно недоступна.")
+        return
+    src = LEAD_SRC.get(key, "src_lead")
+    botname = os.getenv("BOT_USERNAME", "vpn_bot")
+    await message.answer(text + "\n\nСсылка для перехода: https://t.me/%s?start=%s" % (botname, src),
+                         parse_mode=ParseMode.HTML)
+
+
 @router.message(Command("ref"))
 async def cmd_ref(message):
     u = get_user(message.from_user.id)
     link = f"https://t.me/{os.getenv('BOT_USERNAME','vpn_bot')}?start=ref_{message.from_user.id}"
+    invited = u.get("invited", 0) or 0
+    earned = (invited // 3) * 7
+    pending = 3 - (invited % 3)
     await message.answer(
         f"Ваша ссылка для друзей:\n<code>{link}</code>\n\n"
-        f"Приглашено: {u.get('invited',0)}. Каждые 3 друга — +7 дней доступа.",
+        f"Приглашено: {invited}. Начислено бонусом: {earned} дней. "
+        f"До следующего бонуса: {pending} приглашённых.\n\n"
+        f"Друг тоже получает +1 день при переходе по ссылке.",
         parse_mode=ParseMode.HTML)
 
 @router.message(Command("stats"))
@@ -2033,6 +2066,7 @@ def build_app():
     app.router.add_get("/sub/{uuid}", sub_handler)
     app.router.add_get("/health", health)
     app.router.add_get("/status", status_page)
+    app.router.add_get("/widget", widget_page)
     app.router.add_get("/", landing)
     app.router.add_get("/open-client", open_client)
     app.router.add_get("/api/speed", speed_api)
@@ -2133,6 +2167,39 @@ async def route_health_loop():
         try: await refresh_route_health()
         except Exception as e: log.warning("route health: %s",e)
         await asyncio.sleep(ROUTE_PROBE_INTERVAL)
+
+# ---------------- Виджет статуса ----------------
+WIDGET_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Статус сервиса</title>
+<style>body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+background:transparent;color:#111}
+.card{padding:14px 16px;border:1px solid #e3e6ea;border-radius:12px;background:#fff}
+h3{margin:0 0 8px;font-size:14px;font-weight:600}
+.ok{color:#137333;font-weight:600}.bad{color:#b3261e;font-weight:600}
+ul{margin:8px 0 0;padding-left:18px}li{margin:2px 0}
+.small{color:#5f6368;font-size:12px;margin-top:8px}
+a{color:#1a73e8}</style></head><body>
+<div class="card" id="c">Загрузка…</div>
+<script>
+fetch("__API__/api/nodes").then(r=>r.json()).then(d=>{
+  var t=d.transports_live||{},live=d.routes_live,total=d.routes_total;
+  var s='<h3>Статус сервиса</h3>';
+  s+='<div class="'+(live>0?'ok':'bad')+'">Маршрутов в работе: '+live+' из '+total+'</div>';
+  s+='<ul>';
+  for(var k in t){s+='<li>'+k.toUpperCase()+' — '+t[k]+'</li>';}
+  s+='</ul><div class="small">Обновлено автоматически</div>';
+  document.getElementById('c').innerHTML=s;
+}).catch(function(){document.getElementById('c').innerHTML='<div class="bad">Статус временно недоступен</div>';});
+</script></body></html>"""
+
+
+async def widget_page(request):
+    """Виджет статуса для встраивания на сторонние сайты (естественные бэк-линки)."""
+    api = str(request.url.with_query(None)).rsplit("/", 1)[0]
+    html = WIDGET_HTML.replace("__API__", api)
+    return web.Response(text=html, content_type="text/html")
+
 
 async def status_page(request):
     if not ROUTE_HEALTH.get("rows"):
