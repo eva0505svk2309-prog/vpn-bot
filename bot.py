@@ -927,7 +927,7 @@ code{background:#0b0d11;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 .foot{color:var(--mut);font-size:13px;margin-top:26px}
 </style></head><body><div class="wrap">
 <h1>Защищённый доступ</h1>
-<p class="lead">Личный шифрованный канал в интернет. Оплата в Telegram Stars, установка за минуту.</p>
+<p class="lead">Персональное шифрованное подключение к серверам сервиса. Оплата в Telegram Stars.</p>
 
 <div class="card">
 <h2>Как начать <span class="pill">3 шага</span></h2>
@@ -948,11 +948,11 @@ code{background:#0b0d11;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 </div>
 
 <div class="card">
-<h2>Если мобильный интернет слабый</h2>
-<p>Клиент умеет <b>автоматически менять сервер</b>: замер скорости до всех нод идёт в фоне.</p>
+<h2>Если соединение нестабильно</h2>
+<p>Клиент умеет <b>автоматически менять сервер</b>: замер задержки до всех узлов идёт в фоне.</p>
 <ul>
 <li>В боте: <code>/speed</code> — текущие задержки, <code>/node &lt;имя&gt;</code> — закрепить сервер.</li>
-<li>В клиенте включите «авто-выбор сервера» — тогда при обрыве трафик пойдёт через резервную ноду.</li>
+<li>В клиенте включите «авто-выбор сервера» — тогда при обрыве соединение переключится на резервный узел.</li>
 </ul>
 <a class="btn ghost" href="t.me/__BOTNAME__">Проверить скорость в боте</a>
 </div>
@@ -967,8 +967,48 @@ code{background:#0b0d11;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 <p style="margin-top:12px">Бесплатный триал: 24 часа / 2 ГБ.</p>
 </div>
 
-<p class="foot">Канал с новостями и инструкциями: <a href="__CHANNEL__" target="_blank">@zashishchenny_dostup_official</a></p>
+<p class="foot">Канал с новостями и инструкциями: <a href="__CHANNEL__" target="_blank">@zashishchenny_dostup_official</a><br>
+Документы: <a href="/offer">оферта</a> · <a href="/privacy">политика данных</a> · <a href="/aup">правила использования</a> · <a href="/refund">возврат</a> · <a href="/support">поддержка</a> · <a href="/reqs">реквизиты</a></p>
 </div></body></html>"""
+
+DOC_PAGES = {
+    "privacy": ("Политика обработки персональных данных", "Какие данные обрабатывает сервис и как их удалить.", '<div class="card"><h2>1. Какие данные обрабатываются</h2><ul>\n<li>Идентификатор Telegram (Telegram ID), имя пользователя при наличии.</li>\n<li>Идентификатор подключения (device token) и технический идентификатор установки.</li>\n<li>Даты начала и окончания оплаченного периода, тариф, сумма оплаты в Stars.</li>\n<li>Обезличенная техническая статистика подключений: время, узел, результат.</li>\n</ul></div>\n<div class="card"><h2>2. Цели обработки</h2><ul>\n<li>Выдача и сопровождение доступа к сервису.</li>\n<li>Обработка оплаты, возвратов и выдача чека.</li>\n<li>Техническая поддержка и диагностика качества соединения.</li>\n</ul></div>\n<div class="card"><h2>3. Содержимое трафика</h2><p>Содержимое передаваемых данных, посещаемые сайты, сообщения и содержимое файлов не просматриваются, не логируются и не сохраняются. Обрабатываются только технические метаданные соединения, необходимые для маршрутизации.</p></div>\n<div class="card"><h2>4. Передача третьим лицам</h2><p>Данные не продаются и не передаются третьим лицам, кроме случаев, предусмотренных законом, а также инфраструктурным поставщикам в объёме, необходимом для работы сервиса (хостинг, платёжная система Telegram).</p></div>\n<div class="card"><h2>5. Сроки хранения</h2><ul>\n<li>Данные о платежах — в течение сроков, установленных законодательством о бухгалтерском и налоговом учёте.</li>\n<li>Технические идентификаторы подключения — до момента удаления учётной записи или 12 месяцев после последней активности.</li>\n<li>Журналы обращений в поддержку — до 12 месяцев.</li></ul></div>\n<div class="card"><h2>6. Права пользователя</h2><p>Пользователь вправе запросить сведения об обработке, потребовать удаления данных, отозвать согласие на рассылки, а также отказаться от договора с возвратом. Запросы направляются через бот в разделе поддержки.</p></div>\n<div class="card"><h2>7. Согласие на рассылки</h2><p>Информационные сообщения о состоянии сервиса и новых версиях клиента приходят по подписке в канале. Персональные рекламные рассылки не используются. Согласие на любые отдельные рассылки запрашивается явно и отзывается в любой момент.</p></div>\n<div class="card"><h2>8. Изменения</h2><p>Новая редакция публикуется по этой ссылке и действует с момента публикации. Продолжение использования сервиса означает согласие с новой редакцией.</p></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+    "aup": ("Правила допустимого использования", "Условия использования сервиса.", '<div class="card"><h2>1. Назначение сервиса</h2><p>Сервис предоставляет персональное шифрованное подключение к серверам оператора для защиты трафика в публичных сетях.</p></div>\n<div class="card"><h2>2. Запрещённые действия</h2><ul>\n<li>Использование сервиса для любых противоправных действий.</li>\n<li>Распространение нелегального контента, спама, фишинга и вредоносного кода.</li>\n<li>Передача ссылки-подписки и учётных данных третьим лицам.</li>\n<li>Сканирование, автоматизированные атаки, деанонимизация и создание нагрузки сверх обычного использования.</li>\n<li>Обход ограничений, установленных оператором связи или владельцами сетей и сервисов.</li>\n<li>Перепродажа, переуступка и публикация доступа.</li>\n<li>Использование сервиса для автоматизированных систем и массовых рассылок.</li>\n</ul></div>\n<div class="card"><h2>3. Ограничение скорости</h2><p>Скорость ограничена в рамках тарифа. Оператор вправе снизить скорость или приостановить доступ при устойчивом превышении лимита и характерных признаках злоупотребления.</p></div>\n<div class="card"><h2>4. Ограничение ответственности</h2><p>Оператор не отвечает за убытки, возникшие в результате использования сервиса, включая недоступность отдельных ресурсов и изменения сетевой инфраструктуры.</p></div>\n<div class="card"><h2>5. Правоприменение</h2><p>Правила действуют в отношении всех пользователей сервиса и являются обязательными. Нарушение правил является основанием для прекращения доступа без возврата оплаченного периода, а также для обращения в правоохранительные органы в случаях, предусмотренных законом.</p></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+    "refund": ("Условия возврата", "Когда и как возвращается оплата.", '<div class="card"><h2>Когда возвращается оплата</h2><ul>\n<li>Если технически невозможно предоставить доступ по причинам оператора — возвращается неиспользованный период пропорционально остатку.</li>\n<li>Если доступ не был выдан (не выдана ссылка-подписка, не активирован клиент) — возвращается полная сумма.</li>\n<li>В течение 7 дней с первой оплаты доступен возврат Stars по команде в боте. Возврат означает отзыв доступа.</li>\n<li>Возврат производится тем же способом, которым была совершена оплата, — на баланс Telegram в Stars.</li>\n</ul></div>\n<div class="card"><h2>Как оформить</h2><p>Команда <code>/refund</code> в боте. Обращения принимаются в течение 24 часов с момента оплаты и в течение 7 дней с первой оплаты. В обращении укажите тариф и дату оплаты — бот подставит данные сам.</p></div>\n<div class="card"><h2>Чеки</h2><p>Оператор применяет режим НПД (налог на профессиональный доход). Чек формируется по запросу в поддержку и выдаётся на тот же Telegram-аккаунт, с которого произведена оплата.</p></div>\n<div class="card"><h2>Сроки</h2><p>Возврат Stars обрабатывается автоматически в течение 24 часов с момента обращения. Вопросы по уже возвращённым платежам — через поддержку в боте.</p></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+    "support": ("Поддержка", "Как обратиться и что приложить.", '<div class="card"><h2>Как обратиться</h2><p>Команда <code>/support</code> в боте @zashishchenny_dostup_bot. Ответ приходит в тот же чат.</p></div>\n<div class="card"><h2>Частые вопросы</h2><ul>\n<li><b>Не подключается</b> — выполните «Проверить» в приложении, вкладка «Утилиты», и пришлите результат.</li>\n<li><b>Ошибка «Нет связи с сервером: timeout»</b> — это мобильная сеть, а не сервис: клиент повторяет запрос автоматически, повторите через минуту или смените сеть.</li>\n<li><b>Одновременно с другим VPN</b> — Android разрешает только один VPN: отключите Proton VPN и другие клиенты.</li>\n<li><b>Не открывается Telegram</b> — сначала включите подключение в приложении, затем открывайте Telegram.</li>\n<li><b>Пропал доступ</b> — команда <code>/my</code> показывает текущий период и статус.</li>\n<li><b>Возврат</b> — команда <code>/refund</code>, условия на странице возврата.</li>\n</ul></div>\n<div class="card"><h2>Что приложить к обращению</h2><ul>\n<li>Текст ошибки из приложения.</li>\n<li>Результат команды <code>/status</code> в боте.</li>\n<li>Текст команды <code>/speed</code> — со списком задержек до узлов.</li>\n</ul><p>Не присылайте пароли, коды и содержимое ваших переписок — оператор их не запрашивает.</p></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+    "reqs": ("Реквизиты исполнителя", "Кто оказывает услугу и как с ним связаться.", '<div class="card"><h2>Исполнитель</h2><p>__OPERATOR__</p><p>Режим налогообложения: НПД (налог на профессиональный доход). ИНН: __INN__</p></div>\n<div class="card"><h2>Связь</h2><p>Поддержка — через бот @zashishchenny_dostup_bot (команда /support). Официальный канал — @zashishchenny_dostup_official.</p></div>\n<div class="card"><h2>Документы сервиса</h2><ul>\n<li><a href="/offer">Оферта и правила использования</a></li>\n<li><a href="/privacy">Политика обработки персональных данных</a></li>\n<li><a href="/aup">Правила допустимого использования</a></li>\n<li><a href="/refund">Условия возврата</a></li>\n<li><a href="/support">Поддержка</a></li>\n<li><a href="/status">Состояние серверов</a></li>\n</ul></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+}
+
+OPERATOR_NAME = os.getenv("OPERATOR_NAME", "Самозанятый исполнитель")
+OPERATOR_INN = os.getenv("OPERATOR_INN", "указан в боте")
+
+
+def _doc_page(key):
+    title, lead, body = DOC_PAGES[key]
+    body = (body.replace("__OPERATOR__", OPERATOR_NAME)
+                .replace("__INN__", OPERATOR_INN))
+    return page(title, lead, body)
+
+
+async def doc_privacy(request):
+    return web.Response(text=_doc_page("privacy"), content_type="text/html")
+
+
+async def doc_aup(request):
+    return web.Response(text=_doc_page("aup"), content_type="text/html")
+
+
+async def doc_refund(request):
+    return web.Response(text=_doc_page("refund"), content_type="text/html")
+
+
+async def doc_support(request):
+    return web.Response(text=_doc_page("support"), content_type="text/html")
+
+
+async def doc_reqs(request):
+    return web.Response(text=_doc_page("reqs"), content_type="text/html")
+
 
 async def landing(request):
     uid = request.query.get("uid", "")
@@ -1006,7 +1046,7 @@ hr{border:0;border-top:1px solid #232733;margin:16px 0}
 .store{display:inline-block;margin:4px 8px 4px 0;background:#232733;color:var(--fg);text-decoration:none;padding:9px 14px;border-radius:10px;font-size:14px}
 </style></head><body><div class="wrap">
 <h1>Сначала приложение — потом интернет</h1>
-<p class="lead">Установите отдельный VPN-клиент, импортируйте подписку и включите VPN. После этого открывайте Telegram, YouTube, WhatsApp и другие приложения.</p>
+<p class="lead">Установите отдельный VPN-клиент, импортируйте подписку и включите защищённое подключение. Трафик приложений пойдёт через серверы сервиса.</p>
 
 <div class="card" id="own-android">
 <h2>1. Android: наш клиент</h2>
@@ -1184,7 +1224,14 @@ a{color:var(--acc)}
 <p>Споры решаются в досудебном порядке в переписке с Исполнителем. Применяется право Российской Федерации.</p></div>
 
 <a class="btn" href="https://t.me/zashishchenny_dostup_bot">К боту</a>
-<small>Редакция от 1 декабря 2026 г. Исполнитель: самозанятый, НПД, чек выдаётся по запросу.</small>
+<div class="card"><h2>10. Документы сервиса</h2><ul>
+<li><a href="/privacy">Политика обработки персональных данных</a></li>
+<li><a href="/aup">Правила допустимого использования</a></li>
+<li><a href="/refund">Условия возврата</a></li>
+<li><a href="/support">Поддержка</a></li>
+<li><a href="/reqs">Реквизиты исполнителя</a></li>
+</ul></div>
+<small>Редакция от 4 декабря 2026 г. Исполнитель: самозанятый, НПД, чек выдаётся по запросу в поддержку.</small>
 </div></body></html>"""
 
 
@@ -1446,6 +1493,55 @@ async def links_check_api(request):
                      "ok": not issues, "issues": issues})
     return web.json_response({"uuid": uuid_, "nodes_total": len(_load_nodes()), "reachable": ok_count,
                               "all_ok": ok_count == len(_load_nodes()), "nodes": rows})
+
+async def analytics_api(request):
+    """Сводная аналитика: оплаты, возвраты, удержание, тарифы, стоимость клиента."""
+    c = db()
+    now = int(time.time())
+    day = 86400
+    paid = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='paid'").fetchone()
+    ref = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='refunded'").fetchone()
+    pend = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM invoices WHERE status='sent'").fetchone()
+    last7 = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='paid' AND ts>=?",
+                      (now - 7 * day,)).fetchone()
+    last30 = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='paid' AND ts>=?",
+                       (now - 30 * day,)).fetchone()
+    by_plan = c.execute("SELECT plan, COUNT(*) n, COALESCE(SUM(stars),0) stars FROM payments "
+                        "WHERE status='paid' GROUP BY plan").fetchall()
+    users = c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+    active = 0
+    for row in c.execute("SELECT uid, until_ts FROM users WHERE until_ts IS NOT NULL").fetchall():
+        if (row["until_ts"] or 0) > now:
+            active += 1
+    trials = c.execute("SELECT COUNT(*) n FROM users WHERE trial_until IS NOT NULL").fetchone()["n"]
+    # удержание: из платящих за 30 дней сколько продлились (совершили вторую оплату)
+    payers = c.execute("SELECT uid, COUNT(*) n FROM payments WHERE status='paid' GROUP BY uid").fetchall()
+    repeat = sum(1 for r in payers if r["n"] > 1)
+    gross = last30["s"]
+    refunds_ratio = (ref["s"] / paid["s"]) if paid["s"] else 0.0
+    return web.json_response({
+        "users_total": users,
+        "trials": trials,
+        "active_subscriptions": active,
+        "payments_paid_count": paid["n"],
+        "payments_paid_stars": paid["s"],
+        "payments_refunded_count": ref["n"],
+        "payments_refunded_stars": ref["s"],
+        "refund_rate": round(refunds_ratio, 4),
+        "pending_invoices_count": pend["n"],
+        "pending_invoices_stars": pend["s"],
+        "last7_count": last7["n"],
+        "last7_stars": last7["s"],
+        "last30_count": last30["n"],
+        "last30_stars": last30["s"],
+        "repeat_payers": repeat,
+        "repeat_rate": round(repeat / len(payers), 4) if payers else 0.0,
+        "avg_ticket_stars": round(gross / last30["n"], 1) if last30["n"] else 0,
+        "ltv_stars_per_payer": round(gross / len(payers), 1) if payers else 0,
+        "by_plan": [{"plan": r["plan"], "count": r["n"], "stars": r["stars"]} for r in by_plan],
+        "updated": now,
+    })
+
 
 async def payments_api(request):
     """Статистика платежей и состояние клиентов (ops)."""
@@ -1759,6 +1855,11 @@ def build_app():
     app.router.add_get("/open-app", open_app_page)
     app.router.add_get("/download", download_apk)
     app.router.add_get("/terms", terms_page)
+    app.router.add_get("/privacy", doc_privacy)
+    app.router.add_get("/aup", doc_aup)
+    app.router.add_get("/refund", doc_refund)
+    app.router.add_get("/support", doc_support)
+    app.router.add_get("/reqs", doc_reqs)
     app.router.add_get("/app", mini_app_page)
     app.router.add_get("/app/", mini_app_page)
     app.router.add_get("/offer", terms_page)
@@ -1769,6 +1870,7 @@ def build_app():
     app.router.add_get("/api/restore", restore_api)
     app.router.add_get("/api/db", db_api)
     app.router.add_get("/api/payments", payments_api)
+    app.router.add_get("/api/analytics", analytics_api)
     app.router.add_get("/api/links/check", links_check_api)
     app.router.add_post("/api/nodes/override", nodes_override_api)
     app.router.add_get("/api/grant", grant_api)
