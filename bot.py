@@ -10,7 +10,8 @@ import re, hashlib
   STARS_7D=250, STARS_30D=900, STARS_90D=2400, STARS_365D=8000,
   NPD_INN, NPD_TOKEN, NPD_CERT_PATH, NPD_CERT_PASS (для чеков НПД)
 """
-import os, json, time, base64, uuid, sqlite3, logging, asyncio, html
+import os, json, time, base64, uuid, sqlite3, logging, asyncio
+from promo import safe_text, parse_src, seed_posts, CONTENT_PLAN  # noqa: E402, html
 import traceback
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.filters import Command, CommandObject
@@ -43,6 +44,13 @@ def app_link(device_tok: str = "") -> str:
 CHANNEL_ID = os.getenv("CHANNEL_ID", "-1006013074776")
 # Каналы, подписка на которые считается бонусом (второй — личный канал сервиса).
 CHANNEL_IDS = [c.strip() for c in os.getenv("CHANNEL_IDS", CHANNEL_ID + ",-1005971019585").split(",") if c.strip()]
+
+# Карта «роль канала» -> ID. eng — инженерный канал, svc — канал сервиса.
+# Дубли между каналами запрещены: один пост публикуется ровно в один канал.
+CHANNEL_MAP = {
+    "eng": os.getenv("CHANNEL_ID_ENG", CHANNEL_ID),
+    "svc": os.getenv("CHANNEL_ID_SVC", "-1005971019585"),
+}
 
 # Глобальный экземпляр бота: используется и в хендлерах, и в веб-эндпоинтах.
 bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
@@ -125,6 +133,14 @@ def init_db():
         c.execute("""CREATE TABLE IF NOT EXISTS payments(
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
             stars INTEGER, charge_id TEXT, ts INTEGER, status TEXT)""")
+        # Очередь публикаций: контент-машина. Один пост — один канал.
+        c.execute("""CREATE TABLE IF NOT EXISTS posts(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT, text TEXT,
+            publish_at INTEGER, status TEXT DEFAULT 'queued',
+            published_at INTEGER DEFAULT 0, created INTEGER)""")
+        # Атрибуция источников трафика: uid -> код источника из deep-link.
+        c.execute("""CREATE TABLE IF NOT EXISTS attrib(
+            uid INTEGER PRIMARY KEY, src TEXT, ts INTEGER)""")
 
 def get_user(uid):
     with db() as c:
@@ -305,6 +321,15 @@ router = Router()
 async def cmd_start(message, command: CommandObject):
     payload = (command.args or "").strip()
     if payload: register_ref(message.from_user.id, payload)
+    # Атрибуция: код источника трафика из deep-link (?start=src_xxx).
+    src = parse_src(payload)
+    if src:
+        try:
+            with db() as c:
+                c.execute("INSERT OR REPLACE INTO attrib(uid, src, ts) VALUES(?,?,?)",
+                          (message.from_user.id, src, int(time.time())))
+        except Exception as e:
+            log.warning("attrib write failed: %s", e)
     # Deep-link из Mini App: «Купить подписку» -> сразу счёт на выбранный тариф
     if payload.startswith("buy_"):
         plan = payload[4:].split("_")[0]
@@ -705,6 +730,11 @@ async def cmd_post(message):
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
         await message.answer("Формат: /post <текст>"); return
+    ok, reason = safe_text(parts[1])
+    if not ok:
+        await message.answer(f"Публикация заблокирована: {reason}.\n"
+                             "Сформулируйте текст без запрещённых обещаний.")
+        return
     try:
         await bot.send_message(int(CHANNEL_ID), parts[1], parse_mode=ParseMode.HTML,
                                disable_web_page_preview=True)
@@ -1586,6 +1616,36 @@ async def links_check_api(request):
     return web.json_response({"uuid": uuid_, "nodes_total": len(_load_nodes()), "reachable": ok_count,
                               "all_ok": ok_count == len(_load_nodes()), "nodes": rows})
 
+def attrib_breakdown(c):
+    """Разбивка воронки по источникам трафика: старты, оплаты, выручка."""
+    try:
+        rows = c.execute("SELECT src, COUNT(*) n FROM attrib GROUP BY src ORDER BY n DESC").fetchall()
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        src = r["src"]
+        uids = [x[0] for x in c.execute("SELECT uid FROM attrib WHERE src=?", (src,)).fetchall()]
+        if not uids:
+            continue
+        q = ",".join("?" * len(uids))
+        paid = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments "
+                         "WHERE status='paid' AND uid IN (%s)" % q, uids).fetchone()
+        out.append({"src": src, "starts": r["n"], "paid_count": paid["n"], "paid_stars": paid["s"]})
+    return out
+
+
+def content_stats(c):
+    """Счётчики контент-машины: сколько постов в очереди, опубликовано, заблокировано."""
+    try:
+        q = c.execute("SELECT status, COUNT(*) n FROM posts GROUP BY status").fetchall()
+        d = {r["status"]: r["n"] for r in q}
+        return {"queued": d.get("queued", 0), "published": d.get("published", 0),
+                "blocked": d.get("blocked", 0), "failed": d.get("failed", 0)}
+    except Exception:
+        return {}
+
+
 async def analytics_api(request):
     """Сводная аналитика: оплаты, возвраты, удержание, тарифы, стоимость клиента."""
     c = db()
@@ -1631,6 +1691,8 @@ async def analytics_api(request):
         "avg_ticket_stars": round(gross / last30["n"], 1) if last30["n"] else 0,
         "ltv_stars_per_payer": round(gross / len(payers), 1) if payers else 0,
         "by_plan": [{"plan": r["plan"], "count": r["n"], "stars": r["stars"]} for r in by_plan],
+        "by_source": attrib_breakdown(c),
+        "content": content_stats(c),
         "updated": now,
     })
 
@@ -2190,6 +2252,111 @@ async def publish_guide_once(bot: Bot):
     except Exception as e:
         log.warning("guide publish failed: %s", e)
 
+# ---------------- Контент-машина ----------------
+PROMO_TICK = int(os.getenv("PROMO_TICK", "300"))          # как часто проверять очередь, сек
+STATUS_TICK = int(os.getenv("STATUS_TICK", "86400"))       # интервал статус-поста, сек
+STATUS_LAST = {"ts": 0}
+
+
+def status_post_text():
+    """Собирает статус-пост из живых данных маршрутов."""
+    rows = list((ROUTE_HEALTH.get("rows") or {}).values())
+    if not rows:
+        return ""
+    live = sum(1 for x in rows if x.get("ok"))
+    by_type = {}
+    for x in rows:
+        t = x.get("type") or "other"
+        by_type[t] = by_type.get(t, 0) + (1 if x.get("ok") else 0)
+    parts = []
+    for t in ("reality", "xhttp", "mtproto"):
+        if by_type.get(t):
+            parts.append("%s — %d" % (t.upper() if t != "mtproto" else "MTProto", by_type[t]))
+    lat = []
+    for x in rows:
+        ms = x.get("ms") or x.get("latency")
+        if x.get("ok") and isinstance(ms, (int, float)):
+            lat.append(ms)
+    lat_line = ""
+    if lat:
+        lat_line = "\nЗадержка до ближайшей ноды: %d мс" % min(lat)
+    stamp = time.strftime("%d.%m, %H:%M", time.localtime())
+    return ("<b>🛡 Статус на %s МСК</b>\n"
+            "Маршрутов в работе: %d из %d\n"
+            "%s%s\n"
+            "Клиент v%s · подписка обновляется автоматически\n\n"
+            "Канал: @zashishchenny_dostup_official") % (
+                stamp, live, len(rows), ", ".join(parts), lat_line, APK_VERSION)
+
+
+async def publish_queued_posts(bot: Bot):
+    """Публикует посты, у которых наступило время. Проверка стоп-листа обязательна."""
+    now = int(time.time())
+    with db() as c:
+        rows = c.execute("SELECT id, channel, text FROM posts WHERE status='queued' AND publish_at<=? "
+                         "ORDER BY publish_at LIMIT 10", (now,)).fetchall()
+        rows = [dict(r) for r in rows]
+    for r in rows:
+        ok, reason = safe_text(r["text"])
+        if not ok:
+            with db() as c:
+                c.execute("UPDATE posts SET status='blocked' WHERE id=?", (r["id"],))
+            log.warning("post %s blocked by stop-list: %s", r["id"], reason)
+            continue
+        try:
+            await bot.send_message(int(r["channel"]), r["text"], parse_mode=ParseMode.HTML,
+                                   disable_web_page_preview=True)
+            with db() as c:
+                c.execute("UPDATE posts SET status='published', published_at=? WHERE id=?",
+                          (int(time.time()), r["id"]))
+            log.info("post %s published to %s", r["id"], r["channel"])
+        except Exception as e:
+            log.warning("post %s publish failed: %s", r["id"], e)
+
+
+async def publish_status_post(bot: Bot):
+    """Ежедневный статус-пост в инженерный канал."""
+    if os.getenv("STATUS_POST", "1") != "1":
+        return
+    now = int(time.time())
+    if now - STATUS_LAST["ts"] < STATUS_TICK:
+        return
+    if not ROUTE_HEALTH.get("rows"):
+        await refresh_route_health()
+    text = status_post_text()
+    if not text:
+        return
+    ok, reason = safe_text(text)
+    if not ok:
+        log.warning("status post blocked: %s", reason)
+        return
+    try:
+        await bot.send_message(int(CHANNEL_MAP["eng"]), text, parse_mode=ParseMode.HTML,
+                               disable_web_page_preview=True)
+        STATUS_LAST["ts"] = now
+        log.info("status post published")
+    except Exception as e:
+        log.warning("status post failed: %s", e)
+
+
+async def promo_loop(bot: Bot):
+    """Единый цикл контент-машины: очередь постов + ежедневный статус."""
+    try:
+        with db() as c:
+            added = seed_posts(c, CHANNEL_MAP)
+        if added:
+            log.info("content plan seeded: %d posts", added)
+    except Exception as e:
+        log.warning("content plan seed failed: %s", e)
+    while True:
+        try:
+            await publish_queued_posts(bot)
+            await publish_status_post(bot)
+        except Exception as e:
+            log.warning("promo loop error: %s", e)
+        await asyncio.sleep(PROMO_TICK)
+
+
 async def setup_webapp(bot: Bot):
     """Регистрируем Mini App: кнопка меню и команда /app открывают тарифы."""
     url = f"https://{SUB_HOST}/app"
@@ -2318,6 +2485,7 @@ async def main():
     asyncio.create_task(route_health_loop())
     asyncio.create_task(setup_webapp(bot))
     asyncio.create_task(publish_guide_once(bot))
+    asyncio.create_task(promo_loop(bot))
     asyncio.create_task(notify_loop(bot))
     asyncio.create_task(daily_report(bot))
     await dp.start_polling(bot)
