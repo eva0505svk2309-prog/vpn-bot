@@ -15,6 +15,7 @@ from promo import (safe_text, parse_src, seed_posts, CONTENT_PLAN,  # noqa: E402
                    lead_text, LEAD_MAGNETS, LEAD_SRC)
 import external  # noqa: E402
 import promo_codes  # noqa: E402
+import ruble_pay  # noqa: E402
 import html
 import traceback
 from aiogram import Bot, Dispatcher, Router, F
@@ -150,6 +151,10 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT UNIQUE,
             ptype TEXT, hours INTEGER, total INTEGER DEFAULT 1, used INTEGER DEFAULT 0,
             expires_at INTEGER DEFAULT 0, note TEXT DEFAULT '', created INTEGER)""")
+        # Заказы оплаты в рублях (вне Telegram).
+        c.execute("""CREATE TABLE IF NOT EXISTS pay_orders(
+            id TEXT PRIMARY KEY, uid INTEGER, plan TEXT, amount INTEGER, days INTEGER,
+            email TEXT, status TEXT, provider TEXT, created INTEGER, paid_at INTEGER)""")
         c.execute("""CREATE TABLE IF NOT EXISTS promo_used(
             id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT, uid INTEGER,
             ts INTEGER, UNIQUE(code_hash, uid))""")
@@ -326,6 +331,7 @@ def kb_plans(uid=None):
     rows = [[InlineKeyboardButton(text=f"{name} — {stars} ⭐", callback_data=f"pay:{k}")]
             for k, (stars, _, name) in PLANS.items()]
     rows.append([InlineKeyboardButton(text="🎁 Попробовать бесплатно", callback_data="trial")])
+    rows.append([InlineKeyboardButton(text="💳 Оплатить картой (₽)", url=f"https://{SUB_HOST}/pay?uid={uid or ''}")])
     rows.append([InlineKeyboardButton(text="📖 Как подключить (без Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
                  InlineKeyboardButton(text="⚡ Скорость серверов", callback_data="speed")])
     rows.append([InlineKeyboardButton(text="🧾 Чек (НПД)", callback_data="receipt"),
@@ -768,6 +774,59 @@ async def on_pay(message, bot: Bot):
         f"Оплачено! Доступ до <b>{time.strftime('%d.%m.%Y', time.localtime(until))}</b>.\n\n"
         f"Подписка:\n<code>{sub_url(u['uuid'])}</code>",
         parse_mode=ParseMode.HTML)
+
+@router.message(Command("paylist"))
+async def cmd_paylist(message):
+    """Админ: заказы в рублях — свежие сверху."""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    with db() as c:
+        rows = c.execute(
+            "SELECT id, uid, plan, amount, days, status, created FROM pay_orders "
+            "ORDER BY created DESC LIMIT 20").fetchall()
+    if not rows:
+        await message.answer("Заказов пока нет."); return
+    lines = ["<b>Заказы в рублях</b>"]
+    for r in rows:
+        st = {"created": "ожидает оплаты", "pending": "ожидает оплаты",
+              "paid": "оплачен"}.get(r["status"], r["status"])
+        lines.append("• %s · %s ₽ · %s дн · <code>%s</code> · %s" % (
+            r["id"], r["amount"], r["days"], r["uid"], st))
+    lines.append("\nПодтвердить: <code>/payok ord_x</code>")
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
+@router.message(Command("payok"))
+async def cmd_payok(message):
+    """Админ: подтвердить оплату рублями вручную и выдать доступ."""
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    parts = (message.text or "").split()
+    if len(parts) < 2:
+        await message.answer("Формат: /payok <order_id>"); return
+    oid = parts[1].strip()
+    with db() as c:
+        ok, msg, row = ruble_pay.confirm_order(c, oid, "manual")
+        if not ok:
+            await message.answer("Заказ не найден."); return
+        uid = row["uid"]; days = row["days"]
+        until = grant_days(uid, days)
+        try:
+            await provision(uid)
+        except Exception as e:
+            log.warning("payok provision failed uid=%s: %s", uid, e)
+    b = globals().get("bot")
+    if b is not None:
+        try:
+            await b.send_message(uid,
+                "✅ <b>Оплата получена</b>\n\nТариф: %s дней. Доступ до: %s\n\n"
+                "Подписка и конфиги:\n<code>%s</code>" % (
+                    days, time.strftime("%d.%m.%Y", time.localtime(until)), sub_url(get_user(uid)["uuid"])),
+                parse_mode=ParseMode.HTML)
+        except Exception as e:
+            log.warning("payok notify failed uid=%s: %s", uid, e)
+    await message.answer("Оплата подтверждена, доступ выдан.")
+
 
 @router.message(Command("promogen"))
 async def cmd_promogen(message):
@@ -1628,6 +1687,181 @@ async def download_apk(request):
                                             "Cache-Control": "no-store"})
 
 
+PAY_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Оплата — Защищённый доступ</title>
+<style>
+ body{margin:0;font:16px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;background:#07121A;color:#E8F1F5}
+ .wrap{max-width:520px;margin:0 auto;padding:28px 20px}
+ h1{font-size:24px;margin:0 0 6px}
+ .sub{color:#8FA7B3;margin:0 0 24px;font-size:14px}
+ .card{background:#0E1E29;border-radius:14px;padding:18px;margin-bottom:12px}
+ .plan{display:flex;justify-content:space-between;align-items:center;padding:14px 4px;border-bottom:1px solid #1B3040}
+ .plan:last-child{border-bottom:0}
+ .nm{font-weight:600}
+ .ds{color:#8FA7B3;font-size:13px}
+ .pr{font-size:18px;font-weight:700;color:#4FD1C5}
+ button{width:100%;background:#4FD1C5;color:#07121A;border:0;border-radius:12px;padding:15px;font-size:16px;font-weight:700;margin-top:8px;cursor:pointer}
+ .tg{display:block;text-align:center;color:#4FD1C5;text-decoration:none;margin-top:18px;font-size:14px}
+ .note{color:#6E8794;font-size:12px;margin-top:20px;line-height:1.6}
+ input{width:100%;box-sizing:border-box;background:#0A1822;border:1px solid #1B3040;color:#E8F1F5;border-radius:10px;padding:13px;font-size:15px;margin-top:8px}
+</style></head><body><div class="wrap">
+<h1>Оплата подписки</h1>
+<p class="sub">Оплата картой или через СБП. Доступ выдаётся автоматически сразу после оплаты.</p>
+<div class="card" id="plans"></div>
+<input type="email" id="email" placeholder="Email для чека (необязательно)">
+<button onclick="go()">Оплатить</button>
+<a class="tg" href="__BOT__">Оплатить в Telegram Stars</a>
+<p class="note">Нажимая «Оплатить», вы соглашаетесь с условиями оказания услуги и политикой конфиденциальности.<br>
+Оплата в рублях поступает напрямую продавцу; чек самозанятого выдаётся по запросу.</p>
+</div>
+<script>
+const PLANS=[__PLAN_ROWS__];
+const UID=__UID__;
+window.__plan=PLANS[0].id;
+document.getElementById('plans').innerHTML=PLANS.map(p=>
+ `<div class="plan"><div><div class="nm">${p.name}</div><div class="ds">${p.days} дней доступа</div></div>`+
+ `<div class="pr">${p.price} ₽</div></div>`).join('');
+async function go(){
+ const btn=document.querySelector('button'); btn.textContent='Создаём заказ…'; btn.disabled=true;
+ try{
+  const r=await fetch('/api/pay/create',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({uid:UID,plan:window.__plan,email:document.getElementById('email').value})});
+  const j=await r.json();
+  if(j.pay_url){location.href=j.pay_url;return;}
+  if(j.order){location.href='/pay/done?order='+encodeURIComponent(j.order);return;}
+  alert(j.error||'Не удалось создать заказ');
+ }catch(e){alert('Нет связи с сервером');}
+ btn.textContent='Оплатить'; btn.disabled=false;
+}
+document.querySelectorAll('.plan').forEach((el,i)=>el.onclick=()=>{window.__plan=PLANS[i].id;
+ document.querySelector('button').textContent='Оплатить '+PLANS[i].price+' ₽';});
+</script></body></html>"""
+
+PAY_DONE_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Заказ — Защищённый доступ</title>
+<style>body{margin:0;font:16px/1.6 -apple-system,Segoe UI,Roboto,sans-serif;background:#07121A;color:#E8F1F5;
+.wrap{max-width:520px;margin:0 auto;padding:28px 20px}h1{font-size:22px}
+.card{background:#0E1E29;border-radius:14px;padding:18px;margin:18px 0}
+a{display:block;background:#4FD1C5;color:#07121A;text-decoration:none;text-align:center;border-radius:12px;padding:15px;font-weight:700;margin-top:10px}
+.note{color:#8FA7B3;font-size:13px}</style></head><body><div class="wrap">
+<h1 id="h">Проверяем оплату…</h1><div class="card" id="c"></div>
+<a id="tg" href="__BOT__">Открыть бот и получить доступ</a>
+<a id="dl" href="/download" style="background:#1B3040;color:#E8F1F5">Скачать приложение</a>
+<p class="note">Доступ начисляется автоматически в течение минуты. Если бот не показал подписку — напишите в поддержку, номер заказа укажите.</p>
+</div><script>
+const oid=__ORDER__;
+async function poll(){const r=await fetch('/api/pay/status?order='+encodeURIComponent(oid));
+ const j=await r.json();
+ document.getElementById('c').innerHTML='<div>Заказ <b>'+oid+'</b></div><div>Сумма: '+j.amount+' ₽</div><div>Статус: <b>'+j.status+'</b></div>';
+ if(j.status==='paid'){document.getElementById('h').textContent='Оплата получена — доступ выдан';return;}
+ setTimeout(poll,3000);}
+poll();</script></body></html>"""
+
+
+async def pay_page(request):
+    """Страница оплаты в рублях. Доступна всем, кто пришёл с лендинга."""
+    rows = []
+    for key, (price, days) in ruble_pay.RUB_PLANS.items():
+        name = {"1d": "1 день", "7d": "7 дней", "30d": "30 дней",
+                "90d": "90 дней", "365d": "365 дней"}.get(key, key)
+        rows.append('{"id":"%s","name":"%s","days":%d,"price":%d}' % (key, name, days, price))
+    bot_url = "https://t.me/zashishchenny_dostup_bot"
+    uid = request.query.get("uid", "0")
+    html = (PAY_HTML.replace("__PLAN_ROWS__", ",".join(rows))
+                   .replace("__BOT__", bot_url)
+                   .replace("__UID__", uid or "0"))
+    return web.Response(text=html, content_type="text/html")
+
+
+async def pay_done_page(request):
+    """Страница после оплаты: опрос статуса заказа."""
+    oid = request.query.get("order", "")
+    bot_url = "https://t.me/zashishchenny_dostup_bot"
+    html = PAY_DONE_HTML.replace("__ORDER__", json.dumps(oid)).replace("__BOT__", bot_url)
+    return web.Response(text=html, content_type="text/html")
+
+
+async def pay_create_api(request):
+    """POST /api/pay/create — создаёт заказ на оплату в рублях."""
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad json"}, status=400)
+    uid = int(body.get("uid", 0) or 0)
+    plan = str(body.get("plan", ""))
+    email = str(body.get("email", "") or "").strip()
+    if not uid or not plan:
+        return web.json_response({"ok": False, "error": "uid and plan required"}, status=400)
+    with db() as c:
+        ok, msg, order = ruble_pay.create_order(c, uid, plan, email)
+    if not ok:
+        return web.json_response({"ok": False, "error": msg}, status=400)
+    out = {"ok": True, "order": order["id"], "amount": order["amount"],
+           "status": order["status"]}
+    if order.get("pay_url"):
+        out["pay_url"] = order["pay_url"]
+    return web.json_response(out)
+
+
+async def pay_status_api(request):
+    """GET /api/pay/status?order=... — статус заказа."""
+    oid = request.query.get("order", "").strip()
+    if not oid:
+        return web.json_response({"ok": False, "error": "order required"}, status=400)
+    with db() as c:
+        row = ruble_pay.order_by_id(c, oid)
+    if not row:
+        return web.json_response({"ok": False, "error": "unknown order"}, status=404)
+    return web.json_response({"ok": True, "status": row["status"],
+                              "amount": row["amount"], "plan": row["plan"]})
+
+
+async def pay_webhook_api(request):
+    """POST /api/pay/webhook — уведомление провайдера об успешной оплате.
+
+    Подтверждает заказ, продлевает доступ и уведомляет пользователя в боте.
+    """
+    secret = os.getenv("PAY_WEBHOOK_SECRET", "")
+    if secret and request.headers.get("X-Pay-Secret", "") != secret:
+        return web.json_response({"ok": False, "error": "bad secret"}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad json"}, status=400)
+    meta = body.get("metadata") or {}
+    oid = meta.get("order_id") or body.get("order_id") or ""
+    status = (body.get("status") or "").lower()
+    if not oid:
+        return web.json_response({"ok": False, "error": "order_id missing"}, status=400)
+    if status not in ("succeeded", "paid", "confirmed", "captured"):
+        return web.json_response({"ok": True, "ignored": status})
+    with db() as c:
+        ok, msg, row = ruble_pay.confirm_order(c, oid, "yookassa")
+        if not ok:
+            return web.json_response({"ok": False, "error": msg}, status=404)
+        uid = row["uid"]
+        days = row["days"]
+        until = grant_days(uid, days)
+        try:
+            await provision(uid)
+        except Exception as e:
+            log.warning("rub pay provision failed uid=%s: %s", uid, e)
+    b = globals().get("bot")
+    if b is not None:
+        try:
+            u = get_user(uid)
+            await b.send_message(uid,
+                "✅ <b>Оплата получена</b>\n\n"
+                "Тариф: %s дней. Доступ до: %s\n\n"
+                "Подписка и конфиги:\n<code>%s</code>\n\n"
+                "Приложение: /download",
+                parse_mode=ParseMode.HTML)
+        except Exception as e:
+            log.warning("rub pay notify failed uid=%s: %s", uid, e)
+    return web.json_response({"ok": True, "until": until})
+
+
 async def terms_page(request):
     return web.Response(text=TERMS_HTML, content_type="text/html")
 
@@ -2254,6 +2488,11 @@ def build_app():
     app.router.add_get("/open-app", open_app_page)
     app.router.add_get("/download", download_apk)
     app.router.add_get("/terms", terms_page)
+    app.router.add_get("/pay", pay_page)
+    app.router.add_get("/pay/done", pay_done_page)
+    app.router.add_post("/api/pay/create", pay_create_api)
+    app.router.add_get("/api/pay/status", pay_status_api)
+    app.router.add_post("/api/pay/webhook", pay_webhook_api)
     app.router.add_get("/privacy", doc_privacy)
     app.router.add_get("/aup", doc_aup)
     app.router.add_get("/refund", doc_refund)
