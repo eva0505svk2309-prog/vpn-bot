@@ -2964,8 +2964,8 @@ async def notify_trial_expired(bot: Bot):
     """Сообщение после окончания триала: что произошло и как вернуться."""
     now = int(time.time())
     rows = db().execute(
-        "SELECT uid, uuid, trial_until FROM users WHERE trial_until > 0 AND trial_until <= ? "
-        "AND (sub_until IS NULL OR sub_until <= ?)", (now, now)).fetchall()
+        "SELECT uid, uuid, trial_until FROM users WHERE uid > 0 AND trial_until > ? AND trial_until <= ? "
+        "AND (sub_until IS NULL OR sub_until <= ?)", (now - 12 * 3600, now, now)).fetchall()
     for r in rows:
         key = (r["uid"], r["trial_until"], "expired")
         if key in TRIAL_NOTIFIED:
