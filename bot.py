@@ -2244,7 +2244,7 @@ async def nodes_api(request):
     if now - _nodes_cache["ts"] < 60 and _nodes_cache["rows"]:
         return web.json_response({"nodes": _nodes_cache["rows"], "cached": True})
     try:
-        rows = await asyncio.wait_for(xray_admin.nodes_ready(), timeout=12)
+        rows = await asyncio.wait_for(xray_admin.nodes_ready(), timeout=35)
         _nodes_cache.update({"ts": now, "rows": rows})
         return web.json_response({"nodes": rows})
     except Exception as e:
@@ -2532,7 +2532,7 @@ async def cleanup_once():
         # клиент сносим только когда истёк И триал, И подписка.
         # Условие OR сносило бы клиента у оплативших, у которых истёк триал.
         rows = c.execute(
-            "SELECT uid, uuid FROM users WHERE uuid!='' "
+            "SELECT uid, uuid FROM users WHERE uuid!='' AND provisioned=1 "
             "AND (sub_until<=0 OR sub_until<?) AND (trial_until<=0 OR trial_until<?)",
             (now, now)).fetchall()
     CLEANUP_STATE["checked"] = len(rows)
