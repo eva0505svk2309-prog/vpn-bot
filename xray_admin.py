@@ -41,6 +41,10 @@ def _ssh(host):
     if path:
         try: os.unlink(path)
         except Exception: pass
+    try:
+        c.get_transport().set_keepalive(30)
+    except Exception:
+        pass
     _clients[host] = c
     return c
 
