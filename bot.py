@@ -2384,6 +2384,48 @@ async def promo_redeem_api(request):
                              headers={"Cache-Control": "no-store"})
 
 
+async def promo_gen_api(request):
+    """POST /api/promo/gen — генерация промокодов (только админ).
+
+    Тело: {"type": "d7", "count": 10, "ttl": 0, "total": 1, "prefix": "ZD", "note": ""}.
+    type — ключ из promo_codes.PROMO_TYPES. total — сколько раз можно применить код
+    (0 = без ограничения). ttl — срок жизни кода в часах (0 = бессрочный).
+
+    Нужен для раздачи кодов знакомым и для призов розыгрыша: коды выдаются
+    списком, применяются в приложении через /api/promo/redeem.
+    """
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad json"}, status=400)
+    ptype = str(body.get("type", "d7")).strip()
+    if ptype not in promo_codes.PROMO_TYPES:
+        return web.json_response({"ok": False, "error": "unknown type",
+                                  "types": list(promo_codes.PROMO_TYPES.keys())}, status=400)
+    try:
+        count = max(1, min(int(body.get("count", 1)), 200))
+        total = int(body.get("total", promo_codes.PROMO_TYPES[ptype][1]))
+        ttl = max(0, int(body.get("ttl", 0)))
+    except Exception:
+        return web.json_response({"ok": False, "error": "bad numbers"}, status=400)
+    prefix = str(body.get("prefix", "ZD")).strip().upper()[:8] or "ZD"
+    note = str(body.get("note", ""))[:200]
+    hours, default_total, label = promo_codes.PROMO_TYPES[ptype]
+    if total is None:
+        total = default_total
+    made = []
+    with db() as c:
+        for _ in range(count):
+            code, _id = promo_codes.make_promo(c, ptype=ptype, total=total,
+                                               expires_in=ttl, note=note)
+            made.append(code)
+    return web.json_response({"ok": True, "codes": made, "type": ptype, "label": label,
+                              "hours": hours, "total": total, "ttl_hours": ttl},
+                             headers={"Cache-Control": "no-store"})
+
+
 async def client_config_api(request):
     """GET /api/client-config?device=<token>[&route=<имя маршрута>] — конфиг для клиента.
 
@@ -2523,6 +2565,7 @@ def build_app():
     app.router.add_get("/api/member/check", member_check_api)
     app.router.add_get("/api/client-bootstrap", client_bootstrap_api)
     app.router.add_post("/api/promo/redeem", promo_redeem_api)
+    app.router.add_post("/api/promo/gen", promo_gen_api)
     app.router.add_get("/api/client-config", client_config_api)
     app.router.add_get("/api/payments/history", payments_history_api)
     app.router.add_get("/api/purge", purge_api)
