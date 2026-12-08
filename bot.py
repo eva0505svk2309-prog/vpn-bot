@@ -2062,6 +2062,9 @@ def content_stats(c):
 
 async def analytics_api(request):
     """Сводная аналитика: оплаты, возвраты, удержание, тарифы, стоимость клиента."""
+    # Только для админа: сводка по выручке и удержанию не должна быть публичной.
+    if not admin_ok(request):
+        return web.json_response({"error": "forbidden"}, status=403)
     c = db()
     now = int(time.time())
     day = 86400
