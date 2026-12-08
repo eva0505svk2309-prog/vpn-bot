@@ -1823,7 +1823,9 @@ async def pay_webhook_api(request):
     Подтверждает заказ, продлевает доступ и уведомляет пользователя в боте.
     """
     secret = os.getenv("PAY_WEBHOOK_SECRET", "")
-    if secret and request.headers.get("X-Pay-Secret", "") != secret:
+    # Без секрета вебхук закрыт: иначе любой мог создать заказ и сам «подтвердить» оплату.
+    import hmac
+    if not secret or not hmac.compare_digest(request.headers.get("X-Pay-Secret", ""), secret):
         return web.json_response({"ok": False, "error": "bad secret"}, status=403)
     try:
         body = await request.json()
@@ -1867,11 +1869,14 @@ async def terms_page(request):
 
 def admin_ok(request):
     """Доступ только для админа: заголовок X-Admin-Token или uid в query."""
+    # Только по секретному токену. Раньше хватало ?uid=<ADMIN_ID> — это публичное число,
+    # и любой мог дёрнуть /api/grant, /api/db, /api/purge, /api/refund.
+    import hmac
     tok = os.getenv("ADMIN_TOKEN", "")
-    hdr = request.headers.get("X-Admin-Token", "")
-    if tok and hdr == tok:
-        return True
-    return request.query.get("uid", "") == str(ADMIN_ID)
+    if not tok:
+        return False
+    got = request.headers.get("X-Admin-Token", "") or request.query.get("token", "")
+    return bool(got) and hmac.compare_digest(got, tok)
 
 async def provision_api(request):
     """Создать клиента Xray для пользователя (ops)."""
