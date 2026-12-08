@@ -34,7 +34,7 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.11"
+APK_VERSION = "1.0.12"
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
 
@@ -2786,7 +2786,7 @@ async def watch_loop():
 
 
 # ---------------- Mini App: подключение к Telegram ----------------
-GUIDE_VERSION = "1.0.11"
+GUIDE_VERSION = "1.0.12"
 GUIDE_HTML = ("<b>🛡 Защищённый доступ — подключение</b>\n\n"
 "<b>Android</b>\n"
 f"1️⃣ Скачайте наш клиент: https://{SUB_HOST}/download\n"
