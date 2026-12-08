@@ -853,6 +853,45 @@ async def cmd_promogen(message):
         parse_mode=ParseMode.HTML)
 
 
+@router.message(Command("promo"))
+async def cmd_promo(message):
+    """Админ: набор промокодов одной командой. /promo [forever|d1|d7|d30] [кол-во]
+
+    Без аргументов — полный набор: 1 «постоянный доступ» + 10×1 день + 10×7 дней + 10×30 дней.
+    Коды приходят сюда в чат и тут же активируются в приложении.
+    """
+    if message.from_user.id != ADMIN_ID:
+        await message.answer("Недостаточно прав."); return
+    parts = (message.text or "").split()
+    ptype = parts[1].lower() if len(parts) > 1 else "bundle"
+    if ptype == "bundle":
+        plan = [("forever", 1), ("d1", 10), ("d7", 10), ("d30", 10)]
+    else:
+        if ptype not in promo_codes.PROMO_TYPES:
+            await message.answer("Типы: bundle, " + ", ".join(promo_codes.PROMO_TYPES.keys())); return
+        try:
+            cnt = max(1, min(int(parts[2]) if len(parts) > 2 else 1, 100))
+        except Exception:
+            await message.answer("Количество должно быть числом."); return
+        plan = [(ptype, cnt)]
+    made = []
+    with db() as c:
+        for pt, cnt in plan:
+            hours, total, label = promo_codes.PROMO_TYPES[pt]
+            for _ in range(cnt):
+                code, _id = promo_codes.make_promo(c, ptype=pt, total=total, expires_in=0, note="bundle")
+                made.append((label, code))
+    lines = ["<b>Промокоды готовы</b>", ""]
+    cur = ""
+    for label, code in made:
+        if label != cur:
+            lines.append(f"<b>{label}</b>")
+            cur = label
+        lines.append(f"<code>{code}</code>")
+    lines += ["", "Активация: приложение → раздел «Промокод» → ввести код."]
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
+
+
 @router.message(Command("promolist"))
 async def cmd_promolist(message):
     """Админ: сводка по промокодам — сколько выдано, активировано."""
