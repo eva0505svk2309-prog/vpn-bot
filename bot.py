@@ -2632,6 +2632,14 @@ async def cleanup_once():
             set_user(r["uid"], provisioned=0)
             CLEANUP_STATE["removed"] += 1
             log.info("cleanup uid=%s uuid=%s", r["uid"], r["uuid"])
+    # Тестовые записи (uid <= 0) — от них шли уведомления с "chat not found".
+    try:
+        with db() as c:
+            n = c.execute("DELETE FROM users WHERE uid <= 0").rowcount
+            if n:
+                log.info("test users purged: %s", n)
+    except Exception as e:
+        log.warning("test user purge failed: %s", e)
     return len(rows)
 
 
@@ -2700,14 +2708,27 @@ async def widget_page(request):
 
 
 async def status_page(request):
+    """Статус маршрутов.
+
+    Раньше считались только узлы, попавшие в ROUTE_HEALTH, из-за чего /status
+    и виджет могли показывать разные числа с /api/nodes. Теперь источник один:
+    все маршруты из конфигурации, живость — из свежей проверки.
+    """
     if not ROUTE_HEALTH.get("rows"):
         await refresh_route_health()
-    rows=list((ROUTE_HEALTH.get("rows") or {}).values())
-    live=sum(1 for x in rows if x.get("ok"))
-    by_type={}
-    for x in rows: by_type[x.get("type")]=by_type.get(x.get("type"),0)+(1 if x.get("ok") else 0)
-    return web.json_response({"ok":live>0,"routes_live":live,"routes_total":len(rows),"transports_live":by_type,
-        "updated":ROUTE_HEALTH.get("updated"),"checks":ROUTE_HEALTH.get("checks")})
+    health = ROUTE_HEALTH.get("rows") or {}
+    cfg = _load_nodes()
+    live = 0
+    by_type = {}
+    for n in cfg:
+        row = health.get(n.get("name") or n.get("host")) or {}
+        ok = bool(row.get("ok"))
+        t = n.get("type", "reality")
+        by_type[t] = by_type.get(t, 0) + (1 if ok else 0)
+        live += 1 if ok else 0
+    return web.json_response({"ok": live > 0, "routes_live": live, "routes_total": len(cfg),
+        "transports_live": by_type, "updated": ROUTE_HEALTH.get("updated"),
+        "checks": ROUTE_HEALTH.get("checks")})
 
 # ---------------- Мониторинг ----------------
 WATCH_HOST = os.getenv("WATCH_HOST", "")     # опциональный внешний host; основная проверка всегда локальная
