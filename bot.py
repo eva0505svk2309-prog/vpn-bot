@@ -34,7 +34,7 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.9"
+APK_VERSION = "1.0.11"
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
 
@@ -502,13 +502,15 @@ async def cmd_speed(message):
         val = f"{r['ms']} мс" if r["ms"] is not None else "нет ответа"
         lines.append(f"{mark} {i}. <b>{html.escape(r['name'])}</b> — {val}")
     best = rows[0]["name"] if rows else ""
-    await message.answer(
-        "Скорость до серверов:\n" + "\n".join(lines) +
-        "\n\nБыстрее всего отвечает: <b>" + html.escape(best) + "</b>.\n"
-        "Он уже стоит первым в вашей подписке. Чтобы закрепить: /node " + best,
-        parse_mode=ParseMode.HTML)
+    cur = (get_user(message.from_user.id).get("node_pref") or "")
+    tail = ("\n\nБыстрее всего отвечает: <b>" + html.escape(best) + "</b>.\n"
+            "Замер идёт с сервера, поэтому отклик у вас может отличаться.\n"
+            "Чтобы закрепить этот маршрут: /node " + best)
+    if cur:
+        tail += "\nСейчас закреплён: <b>" + html.escape(cur) + "</b>"
+    await message.answer("Задержка до серверов:\n" + "\n".join(lines) + tail,
+                         parse_mode=ParseMode.HTML)
 
-@router.message(Command("status"))
 @router.message(Command("status"))
 async def cmd_status(message):
     """Статус маршрутов + готовые ссылки + подсказка про конфликт VPN."""
@@ -2244,21 +2246,47 @@ _nodes_cache = {"ts": 0, "rows": []}
 
 
 async def nodes_api(request):
-    """Готовность нод: SSH доступен, Xray активен, сколько клиентов.
+    """Готовность нод: полный список маршрутов + их живое состояние.
 
-    SSH-опрос не должен висеть дольше таймаута клиента — кэшируем результат.
+    Раньше ответ содержал только те хосты, до которых дошёл SSH-опрос: при
+    недоступном SSH список выглядел пустым (2 из 7), хотя маршруты работали.
+    Теперь отдаём все маршруты из конфигурации, а SSH-статус накладываем
+    сверху; таймаут снижен, чтобы запрос не висел дольше клиентского.
     """
     now = int(time.time())
-    if now - _nodes_cache["ts"] < 60 and _nodes_cache["rows"]:
-        return web.json_response({"nodes": _nodes_cache["rows"], "cached": True})
-    try:
-        rows = await asyncio.wait_for(xray_admin.nodes_ready(), timeout=35)
-        _nodes_cache.update({"ts": now, "rows": rows})
-        return web.json_response({"nodes": rows})
-    except Exception as e:
-        log.warning("nodes_ready failed: %s", e)
-        return web.json_response({"nodes": _nodes_cache["rows"], "stale": True,
-                                  "error": str(e)[:200]})
+    cached_ok = now - _nodes_cache["ts"] < 60 and _nodes_cache["rows"]
+    ssh_rows = _nodes_cache["rows"] if cached_ok else []
+    if not cached_ok:
+        try:
+            ssh_rows = await asyncio.wait_for(xray_admin.nodes_ready(), timeout=15)
+            _nodes_cache.update({"ts": now, "rows": ssh_rows})
+        except Exception as e:
+            log.warning("nodes_ready failed: %s", e)
+            ssh_rows = _nodes_cache["rows"]
+            _nodes_cache["ts"] = now
+    ssh_by_host = {r.get("host"): r for r in (ssh_rows or [])}
+    health = ROUTE_HEALTH.get("rows") or {}
+    nodes = []
+    for n in _load_nodes():
+        name = n.get("name") or n.get("host")
+        row = health.get(name) or {}
+        s = ssh_by_host.get(n.get("host")) or {}
+        nodes.append({
+            "name": name,
+            "host": n.get("host"),
+            "port": int(n.get("port", 443)),
+            "type": n.get("type", "reality"),
+            "reachable": bool(row.get("ok")) if row.get("ok") is not None else None,
+            "ms": row.get("ms"),
+            "ssh_active": s.get("active"),
+        })
+    return web.json_response({
+        "nodes": nodes,
+        "routes_total": len(nodes),
+        "routes_live": sum(1 for n in nodes if n.get("reachable")),
+        "updated": ROUTE_HEALTH.get("updated"),
+        "cached": cached_ok,
+    })
 
 async def speed_api(request):
     """GET /api/speed — задержки до нод; ?download=1 отдаёт тестовый поток для честного замера."""
@@ -2737,7 +2765,7 @@ async def watch_loop():
 
 
 # ---------------- Mini App: подключение к Telegram ----------------
-GUIDE_VERSION = "1.0.9"
+GUIDE_VERSION = "1.0.11"
 GUIDE_HTML = ("<b>🛡 Защищённый доступ — подключение</b>\n\n"
 "<b>Android</b>\n"
 f"1️⃣ Скачайте наш клиент: https://{SUB_HOST}/download\n"
@@ -2978,7 +3006,7 @@ async def notify_trial_expiring(bot: Bot):
     now = int(time.time())
     horizon = now + 2 * 3600
     rows = db().execute(
-        "SELECT uid, uuid, trial_until FROM users WHERE trial_until > 0 AND trial_until <= ? "
+        "SELECT uid, uuid, trial_until FROM users WHERE uid > 0 AND trial_until > 0 AND trial_until <= ? "
         "AND (sub_until IS NULL OR sub_until <= ?)", (horizon, now)).fetchall()
     sent = 0
     for r in rows:
