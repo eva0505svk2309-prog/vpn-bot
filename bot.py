@@ -364,10 +364,13 @@ async def cmd_start(message, command: CommandObject):
         if src and src != message.from_user.id:
             try:
                 with db() as c:
-                    mira_ref.record_attrib(c, message.from_user.id, src)
-                grant_days(message.from_user.id, mira_ref.MIRA_BONUS_DAYS)
-                log.info("mira attrib uid=%s src=%s +%sd", message.from_user.id, src,
-                         mira_ref.MIRA_BONUS_DAYS)
+                    if mira_ref.already_attributed(c, message.from_user.id):
+                        log.info("mira attrib already counted uid=%s", message.from_user.id)
+                    else:
+                        mira_ref.record_attrib(c, message.from_user.id, src)
+                        grant_days(message.from_user.id, mira_ref.MIRA_BONUS_DAYS)
+                        log.info("mira attrib uid=%s src=%s +%sd", message.from_user.id, src,
+                                 mira_ref.MIRA_BONUS_DAYS)
             except Exception as e:
                 log.warning("mira attrib failed: %s", e)
     # Deep-link из Mini App: «Купить подписку» -> сразу счёт на выбранный тариф
@@ -1037,7 +1040,8 @@ async def cmd_ref(message):
 async def cmd_mira(message):
     """Партнёрка Mira: ссылка + бонусные дни VPN за переход."""
     text = mira_ref.MIRA_TEXT.format(link=mira_ref.mira_link(),
-                                      days=mira_ref.MIRA_BONUS_DAYS)
+                                      days=mira_ref.MIRA_BONUS_DAYS,
+                                      invite=mira_ref.personal_link(message.from_user.id))
     ok, _ = safe_text(text)
     if not ok:
         text = ("<b>Mira — ИИ-ассистент проекта</b>\n\n"
