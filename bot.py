@@ -26,6 +26,7 @@ from aiogram.enums import ParseMode
 from aiohttp import web
 import aiohttp as aiohttp_session
 import xray_admin
+import mira_ref  # noqa: E402
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 
@@ -155,6 +156,7 @@ def init_db():
         c.execute("""CREATE TABLE IF NOT EXISTS pay_orders(
             id TEXT PRIMARY KEY, uid INTEGER, plan TEXT, amount INTEGER, days INTEGER,
             email TEXT, status TEXT, provider TEXT, created INTEGER, paid_at INTEGER)""")
+        mira_ref.init_db(c)
         c.execute("""CREATE TABLE IF NOT EXISTS promo_used(
             id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT, uid INTEGER,
             ts INTEGER, UNIQUE(code_hash, uid))""")
@@ -334,6 +336,8 @@ def kb_plans(uid=None):
     rows.append([InlineKeyboardButton(text="💳 Оплатить картой (₽)", url=f"https://{SUB_HOST}/pay?uid={uid or ''}")])
     rows.append([InlineKeyboardButton(text="📖 Как подключить (без Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
                  InlineKeyboardButton(text="⚡ Скорость серверов", callback_data="speed")])
+    rows.append([InlineKeyboardButton(text="🤖 Mira — бонус %d дн." % mira_ref.MIRA_BONUS_DAYS,
+                                     url=mira_ref.mira_link())])
     rows.append([InlineKeyboardButton(text="🧾 Чек (НПД)", callback_data="receipt"),
                  InlineKeyboardButton(text="📄 Оферта и правила", url=f"https://{SUB_HOST}/terms")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -354,6 +358,18 @@ async def cmd_start(message, command: CommandObject):
                           (message.from_user.id, src, int(time.time())))
         except Exception as e:
             log.warning("attrib write failed: %s", e)
+    # Партнёрка Mira: приход по ссылке mira_<uid> -> учёт перехода + бонусные дни.
+    if mira_ref.is_mira_payload(payload):
+        src = mira_ref.mira_src_uid(payload)
+        if src and src != message.from_user.id:
+            try:
+                with db() as c:
+                    mira_ref.record_attrib(c, message.from_user.id, src)
+                grant_days(message.from_user.id, mira_ref.MIRA_BONUS_DAYS)
+                log.info("mira attrib uid=%s src=%s +%sd", message.from_user.id, src,
+                         mira_ref.MIRA_BONUS_DAYS)
+            except Exception as e:
+                log.warning("mira attrib failed: %s", e)
     # Deep-link из Mini App: «Купить подписку» -> сразу счёт на выбранный тариф
     if payload.startswith("buy_"):
         plan = payload[4:].split("_")[0]
@@ -1016,6 +1032,21 @@ async def cmd_ref(message):
         f"До следующего бонуса: {pending} приглашённых.\n\n"
         f"Друг тоже получает +1 день при переходе по ссылке.",
         parse_mode=ParseMode.HTML)
+
+@router.message(Command("mira"))
+async def cmd_mira(message):
+    """Партнёрка Mira: ссылка + бонусные дни VPN за переход."""
+    text = mira_ref.MIRA_TEXT.format(link=mira_ref.mira_link(),
+                                      days=mira_ref.MIRA_BONUS_DAYS)
+    ok, _ = safe_text(text)
+    if not ok:
+        text = ("<b>Mira — ИИ-ассистент проекта</b>\n\n"
+                "Ваша ссылка: <code>%s</code>\n\n"
+                "Бонус: %d дня дополнительного доступа к VPN за переход по ссылке."
+                % (mira_ref.mira_link(), mira_ref.MIRA_BONUS_DAYS))
+    await message.answer(text, parse_mode=ParseMode.HTML,
+                         disable_web_page_preview=True)
+
 
 @router.message(Command("stats"))
 async def cmd_stats(message):
@@ -2966,6 +2997,7 @@ async def setup_webapp(bot: Bot):
         BotCommand(command="status", description="Статус серверов"),
         BotCommand(command="post", description="Опубликовать в канал"),
         BotCommand(command="ref", description="Пригласить друга"),
+        BotCommand(command="mira", description="Бонус через Mira"),
         BotCommand(command="faq", description="Вопросы"),
         BotCommand(command="support", description="Поддержка"),
     ]
