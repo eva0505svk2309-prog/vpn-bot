@@ -34,11 +34,11 @@ MIRA_TEXT = (
     "Что происходит:\n"
     "• ваш друг открывает Mira по ссылке — он получает приветственные токены;\n"
     "• если у него есть Telegram Premium, бонус больше;\n"
-    "• бонус начисляется платформой Mira на наш счёт, вы получаете "
-    "{days} дня дополнительного доступа к VPN.\n\n"
-    "Откройте Mira по ссылке — и пришлите нам её deep-link, чтобы мы засчитали "
-    "переход и добавили дни. Просто откройте бота по ссылке выше: если вы пришли "
-    "из Mira, бонус начислится автоматически."
+    "• бонус начисляется платформой Mira на наш счёт.\n\n"
+    "Ваша ссылка-приглашение в VPN-бот (по ней друг получит доступ, а вы — "
+    "{days} дня дополнительного доступа):\n"
+    "<code>{invite}</code>\n\n"
+    "Один переход засчитывается один раз."
 )
 
 
@@ -71,6 +71,16 @@ def mira_src_uid(payload):
     return uid if uid > 0 else None
 
 
+def already_attributed(conn, uid):
+    """True, если по этому uid переход уже засчитывали (бонус выдаётся один раз)."""
+    try:
+        row = conn.execute("SELECT 1 FROM mira_attrib WHERE uid=?",
+                           (int(uid),)).fetchone()
+        return bool(row)
+    except Exception:
+        return False
+
+
 def record_attrib(conn, uid, src_uid, ts=None):
     """Записывает переход по партнёрской ссылке. Возвращает True при записи."""
     try:
@@ -80,6 +90,16 @@ def record_attrib(conn, uid, src_uid, ts=None):
         return True
     except Exception:
         return False
+
+
+def personal_link(uid, bot_username=None):
+    """Персональная ссылка-приглашение в VPN-бот с меткой пригласившего.
+
+    Друг открывает бота по этой ссылке — переход засчитывается, и пригласившему
+    начисляются бонусные дни VPN.
+    """
+    bot = bot_username or os.getenv("BOT_USERNAME", "zashishchenny_dostup_bot")
+    return "https://t.me/%s?start=mira_ref_%s" % (bot, int(uid))
 
 
 def init_db(conn):
