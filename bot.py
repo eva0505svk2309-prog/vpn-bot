@@ -336,8 +336,15 @@ def kb_plans(uid=None):
     rows.append([InlineKeyboardButton(text="💳 Оплатить картой (₽)", url=f"https://{SUB_HOST}/pay?uid={uid or ''}")])
     rows.append([InlineKeyboardButton(text="📖 Как подключить (без Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
                  InlineKeyboardButton(text="⚡ Скорость серверов", callback_data="speed")])
+    # Персональная ссылка: метка пригласившего, чтобы переход засчитался.
+    invite_url = mira_ref.mira_link()
+    try:
+        if uid:
+            invite_url = mira_ref.personal_link(uid)
+    except Exception:
+        pass
     rows.append([InlineKeyboardButton(text="🤖 Mira — бонус %d дн." % mira_ref.MIRA_BONUS_DAYS,
-                                     url=mira_ref.mira_link())])
+                                     url=invite_url)])
     rows.append([InlineKeyboardButton(text="🧾 Чек (НПД)", callback_data="receipt"),
                  InlineKeyboardButton(text="📄 Оферта и правила", url=f"https://{SUB_HOST}/terms")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
