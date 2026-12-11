@@ -1154,6 +1154,30 @@ def plan_of(uid):
             return str(r2["plan"])
     return "trial"
 
+def routes_info():
+    """Список маршрутов для клиента: имя, тип, задержка, признак живости.
+
+    Клиент показывает их в ручном выборе сервера. Порядок совпадает с
+    ordered_nodes без uid: сервер отдаёт весь набор, а клиент выбирает.
+    """
+    health = ROUTE_HEALTH.get("rows") or {}
+    out = []
+    for n in _load_nodes():
+        name = str(n.get("name") or n.get("host") or "")
+        if not name:
+            continue
+        row = health.get(name) or {}
+        out.append({
+            "name": name,
+            "type": n.get("type", "reality"),
+            "host": n.get("host", ""),
+            "port": int(n.get("port", 443)),
+            "ms": row.get("ms"),
+            "ok": bool(row.get("ok")),
+        })
+    out.sort(key=lambda r: (not r["ok"], r["ms"] if r["ms"] is not None else 99999, r["name"]))
+    return out
+
 def route_ping(name):
     h = ROUTE_HEALTH.get("rows") or {}
     row = h.get(name) or {}
@@ -2550,6 +2574,7 @@ async def client_config_api(request):
     if not cfg:
         return web.json_response({"ok": False, "error": "no route"}, status=503)
     return web.json_response({"ok": True, "config": cfg, "server": server, "routes": routes,
+                              "routes_info": routes_info(),
                               "until": until, "uid": uid,
                               "days": max(0, (until - int(time.time())) // 86400),
                               "plan": plan_of(uid),
