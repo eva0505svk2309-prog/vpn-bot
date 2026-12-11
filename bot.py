@@ -35,9 +35,20 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.12"
-APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
+APK_VERSION = "1.0.15"
+APK_VERSION_CODE = 15
+# Клиент теперь собирается и публикуется в zdostup-app-next.
+APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app-next/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
+APK_NOTES = ("Появилась кнопка «Обновить клиент» в профиле: приложение само проверяет "
+             "версию, скачивает APK и ставит его. Плюс уведомление о выходе новой версии.")
+APK_VERSION = "1.0.15"
+APK_VERSION_CODE = 15
+# Клиент теперь собирается и публикуется в zdostup-app-next.
+APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app-next/releases/download/"
+           f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
+APK_NOTES = ("Появилась кнопка «Обновить клиент» в профиле: приложение само проверяет "
+             "версию, скачивает APK и ставит его. Плюс уведомление о выходе новой версии.")
 
 
 def app_link(device_tok: str = "") -> str:
@@ -2598,6 +2609,18 @@ async def nodediag_api(request):
         return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
 
 
+def app_version_api(request):
+    """Текущая версия Android-клиента: клиент спрашивает обновление по этому адресу."""
+    return web.json_response({
+        "ok": True,
+        "version_code": APK_VERSION_CODE,
+        "version_name": APK_VERSION,
+        "url": APK_URL,
+        "notes": APK_NOTES,
+        "mandatory": False,
+    })
+
+
 def build_app():
     app = web.Application(middlewares=[error_mw])
     app.router.add_get("/sub/{uuid}", sub_handler)
@@ -2609,6 +2632,7 @@ def build_app():
     app.router.add_get("/api/speed", speed_api)
     app.router.add_get("/api/nodes", nodes_api)
     app.router.add_get("/api/nodediag", nodediag_api)
+    app.router.add_get("/api/app-version", app_version_api)
     app.router.add_get("/open-app", open_app_page)
     app.router.add_get("/download", download_apk)
     app.router.add_get("/terms", terms_page)
