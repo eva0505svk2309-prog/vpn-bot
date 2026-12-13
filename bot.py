@@ -1,14 +1,14 @@
 import re, hashlib
-"""VPN-Ð±Ð¾Ñ Â«ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿Â» â aiogram 3.
-ÐÐ¿Ð»Ð°ÑÐ°: Telegram Stars (XTR, provider_token Ð¿ÑÑÑÐ¾Ð¹ â Ð´Ð»Ñ ÑÐ¸ÑÑÐ¾Ð²ÑÑ ÑÑÐ»ÑÐ³).
-ÐÑÐ´Ð°ÑÐ°: Ð¿ÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½Ð°Ñ base64-Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ° + Ð¾ÑÐ´ÐµÐ»ÑÐ½ÑÐµ vless://.
-Ð®Ñ.: ÑÐµÐºÐ¸ ÐÐÐ Ð¿ÑÐ¾Ð±Ð¸Ð²Ð°ÑÑÑÑ Ð¼Ð¾Ð´ÑÐ»ÐµÐ¼ npd_check (Ð¾Ð¿ÑÐ¸Ð¾Ð½Ð°Ð»ÑÐ½Ð¾, ÑÐ¼. NPD_* Ð¿ÐµÑÐµÐ¼ÐµÐ½Ð½ÑÐµ).
+"""VPN-бот «Защищённый доступ» — aiogram 3.
+Оплата: Telegram Stars (XTR, provider_token пустой — для цифровых услуг).
+Выдача: персональная base64-подписка + отдельные vless://.
+Юр.: чеки НПД пробиваются модулем npd_check (опционально, см. NPD_* переменные).
 
-ÐÐµÑÐµÐ¼ÐµÐ½Ð½ÑÐµ Ð¾ÐºÑÑÐ¶ÐµÐ½Ð¸Ñ:
+Переменные окружения:
   BOT_TOKEN, ADMIN_ID, SUPPORT_USER, SUB_HOST, DB_PATH,
   XRAY_NODES (JSON), TRIAL_HOURS=24, TRIAL_GB=2,
   STARS_7D=250, STARS_30D=900, STARS_90D=2400, STARS_365D=8000,
-  NPD_INN, NPD_TOKEN, NPD_CERT_PATH, NPD_CERT_PASS (Ð´Ð»Ñ ÑÐµÐºÐ¾Ð² ÐÐÐ)
+  NPD_INN, NPD_TOKEN, NPD_CERT_PATH, NPD_CERT_PASS (для чеков НПД)
 """
 import os, json, time, base64, uuid, sqlite3, logging, asyncio
 from promo import (safe_text, parse_src, seed_posts, CONTENT_PLAN,  # noqa: E402
@@ -34,34 +34,35 @@ BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
-# ÐÐ¾ÑÑÐ¾ÑÐ½Ð½Ð°Ñ ÑÑÑÐ»ÐºÐ° Ð½Ð° Ð½Ð°Ñ Android-ÐºÐ»Ð¸ÐµÐ½Ñ (Ð¿Ð¾ÑÐ»ÐµÐ´Ð½ÑÑ Ð¾Ð¿ÑÐ±Ð»Ð¸ÐºÐ¾Ð²Ð°Ð½Ð½Ð°Ñ Ð²ÐµÑÑÐ¸Ñ).
+# Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
 APK_VERSION = "1.0.16"
 APK_VERSION_CODE = 16
-# ÐÐ»Ð¸ÐµÐ½Ñ ÑÐµÐ¿ÐµÑÑ ÑÐ¾Ð±Ð¸ÑÐ°ÐµÑÑÑ Ð¸ Ð¿ÑÐ±Ð»Ð¸ÐºÑÐµÑÑÑ Ð² zdostup-app-next.
+# Клиент теперь собирается и публикуется в zdostup-app-next.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app-next/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Появился ручной выбор сервера: тап по карточке «Текущий маршрут» — список из 7 маршрутов с задержкой, переключение в один тап. Плюс автопереподключение на резервный сервер при обрыве связи.")
+APK_NOTES = ("Появились автопереподключение при обрыве связи (клиент сам переключается "
+             "на резервный сервер) и ручной выбор сервера: тап по карточке «Текущий маршрут».")
 
 
 def app_link(device_tok: str = "") -> str:
-    """Deep-link Ð½Ð° Ð½Ð°Ñ Android-ÐºÐ»Ð¸ÐµÐ½Ñ: Ð¾ÑÐºÑÑÐ²Ð°ÐµÑ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ Ð¸ Ð¿ÑÐ¸Ð²ÑÐ·ÑÐ²Ð°ÐµÑ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð¾."""
+    """Deep-link на наш Android-клиент: открывает приложение и привязывает устройство."""
     if device_tok:
         return f"zdostup://connect?device={device_tok}"
     return "zdostup://connect"
 
-# ID ÐºÐ°Ð½Ð°Ð»Ð° Ð´Ð»Ñ Ð¿ÑÐ±Ð»Ð¸ÐºÐ°ÑÐ¸Ð¸ Ð¸Ð½ÑÑÑÑÐºÑÐ¸Ð¹. ÐÐ½Ð°ÑÐµÐ½Ð¸Ðµ Ð¿Ð¾ ÑÐ¼Ð¾Ð»ÑÐ°Ð½Ð¸Ñ â Ð¾ÑÐ¸ÑÐ¸Ð°Ð»ÑÐ½ÑÐ¹ ÐºÐ°Ð½Ð°Ð».
+# ID канала для публикации инструкций. Значение по умолчанию — официальный канал.
 CHANNEL_ID = os.getenv("CHANNEL_ID", "-1006013074776")
-# ÐÐ°Ð½Ð°Ð»Ñ, Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ° Ð½Ð° ÐºÐ¾ÑÐ¾ÑÑÐµ ÑÑÐ¸ÑÐ°ÐµÑÑÑ Ð±Ð¾Ð½ÑÑÐ¾Ð¼ (Ð²ÑÐ¾ÑÐ¾Ð¹ â Ð»Ð¸ÑÐ½ÑÐ¹ ÐºÐ°Ð½Ð°Ð» ÑÐµÑÐ²Ð¸ÑÐ°).
+# Каналы, подписка на которые считается бонусом (второй — личный канал сервиса).
 CHANNEL_IDS = [c.strip() for c in os.getenv("CHANNEL_IDS", CHANNEL_ID + ",-1005971019585").split(",") if c.strip()]
 
-# ÐÐ°ÑÑÐ° Â«ÑÐ¾Ð»Ñ ÐºÐ°Ð½Ð°Ð»Ð°Â» -> ID. eng â Ð¸Ð½Ð¶ÐµÐ½ÐµÑÐ½ÑÐ¹ ÐºÐ°Ð½Ð°Ð», svc â ÐºÐ°Ð½Ð°Ð» ÑÐµÑÐ²Ð¸ÑÐ°.
-# ÐÑÐ±Ð»Ð¸ Ð¼ÐµÐ¶Ð´Ñ ÐºÐ°Ð½Ð°Ð»Ð°Ð¼Ð¸ Ð·Ð°Ð¿ÑÐµÑÐµÐ½Ñ: Ð¾Ð´Ð¸Ð½ Ð¿Ð¾ÑÑ Ð¿ÑÐ±Ð»Ð¸ÐºÑÐµÑÑÑ ÑÐ¾Ð²Ð½Ð¾ Ð² Ð¾Ð´Ð¸Ð½ ÐºÐ°Ð½Ð°Ð».
+# Карта «роль канала» -> ID. eng — инженерный канал, svc — канал сервиса.
+# Дубли между каналами запрещены: один пост публикуется ровно в один канал.
 CHANNEL_MAP = {
     "eng": os.getenv("CHANNEL_ID_ENG", CHANNEL_ID),
     "svc": os.getenv("CHANNEL_ID_SVC", "-1005971019585"),
 }
 
-# ÐÐ»Ð¾Ð±Ð°Ð»ÑÐ½ÑÐ¹ ÑÐºÐ·ÐµÐ¼Ð¿Ð»ÑÑ Ð±Ð¾ÑÐ°: Ð¸ÑÐ¿Ð¾Ð»ÑÐ·ÑÐµÑÑÑ Ð¸ Ð² ÑÐµÐ½Ð´Ð»ÐµÑÐ°Ñ, Ð¸ Ð² Ð²ÐµÐ±-ÑÐ½Ð´Ð¿Ð¾Ð¸Ð½ÑÐ°Ñ.
+# Глобальный экземпляр бота: используется и в хендлерах, и в веб-эндпоинтах.
 bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 DB_PATH = os.getenv("DB_PATH", "vpn.sqlite3")
@@ -71,14 +72,14 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 MAP_PATH = os.getenv("XRAY_MAP_PATH", "xray_clients.json")
 TRIAL_HOURS = int(os.getenv("TRIAL_HOURS", "24"))
 TRIAL_GB = float(os.getenv("TRIAL_GB", "2"))
-# ÐÑÐ°Ð¹Ñ Ð²ÑÑÐ¾Ð²Ð½ÐµÐ½ Ð¿Ð¾ ÑÑÐ½ÐºÑ Ð Ð¤ (Ð¼ÐµÐ´Ð¸Ð°Ð½Ð° 250-350 â½/Ð¼ÐµÑ, Ð½Ð¾ÑÐ±ÑÑ 2026).
-# ÐÐ»Ð¸Ð½Ð½ÑÐµ ÑÑÐ¾ÐºÐ¸ Ð´ÐµÑÐµÐ²Ð»Ðµ Ð¼ÐµÑÑÑÐ½Ð¾Ð³Ð¾ â ÑÐ°Ðº Ð²ÐµÐ´ÑÑ ÑÐµÐ±Ñ Ð²ÑÐµ ÐºÐ¾Ð½ÐºÑÑÐµÐ½ÑÑ.
+# Прайс выровнен по рынку РФ (медиана 250-350 ₽/мес, ноябрь 2026).
+# Длинные сроки дешевле месячного — так ведут себя все конкуренты.
 PLANS = {
-    "1d":   (int(os.getenv("STARS_1D", "99")),    1,   "1 Ð´ÐµÐ½Ñ"),
-    "7d":   (int(os.getenv("STARS_7D", "100")),   7,   "7 Ð´Ð½ÐµÐ¹"),
-    "30d":  (int(os.getenv("STARS_30D", "250")),  30,  "30 Ð´Ð½ÐµÐ¹"),
-    "90d":  (int(os.getenv("STARS_90D", "600")),  90,  "90 Ð´Ð½ÐµÐ¹"),
-    "365d": (int(os.getenv("STARS_365D", "2000")),365, "365 Ð´Ð½ÐµÐ¹"),
+    "1d":   (int(os.getenv("STARS_1D", "99")),    1,   "1 день"),
+    "7d":   (int(os.getenv("STARS_7D", "100")),   7,   "7 дней"),
+    "30d":  (int(os.getenv("STARS_30D", "250")),  30,  "30 дней"),
+    "90d":  (int(os.getenv("STARS_90D", "600")),  90,  "90 дней"),
+    "365d": (int(os.getenv("STARS_365D", "2000")),365, "365 дней"),
 }
 NODES_OVERRIDE_PATH = os.getenv("NODES_OVERRIDE_PATH", "/data/nodes_override.json")
 ROUTE_HEALTH = {"updated": 0, "rows": {}, "checks": 0}
@@ -87,10 +88,10 @@ ROUTE_PROBE_INTERVAL = int(os.getenv("ROUTE_PROBE_INTERVAL", "120"))
 
 
 def _load_nodes():
-    """ÐÐ¾Ð´Ñ = XRAY_NODES Ð¸Ð· env + Ð¿ÐµÑÐµÐºÑÑÑÐ¸Ñ Ð¸Ð· ÑÐ°Ð¹Ð»Ð° Ð½Ð° volume.
+    """Ноды = XRAY_NODES из env + перекрытия из файла на volume.
 
-    Ð¤Ð°Ð¹Ð» Ð¿ÐµÑÐµÐºÑÑÑÐ¸Ð¹ Ð¿Ð¾Ð·Ð²Ð¾Ð»ÑÐµÑ Ð¼ÐµÐ½ÑÑÑ pbk/sid Ð¿ÑÐ¸ ÑÐ¾ÑÐ°ÑÐ¸Ð¸ ÐºÐ»ÑÑÐµÐ¹ Ð±ÐµÐ·
-    Ð´ÐµÐ¿Ð»Ð¾Ñ Ð¸ Ð±ÐµÐ· Ð¿ÑÐ°Ð²ÐºÐ¸ Ð¿ÐµÑÐµÐ¼ÐµÐ½Ð½Ð¾Ð¹ Ð¾ÐºÑÑÐ¶ÐµÐ½Ð¸Ñ.
+    Файл перекрытий позволяет менять pbk/sid при ротации ключей без
+    деплоя и без правки переменной окружения.
     """
     nodes = json.loads(os.environ.get("XRAY_NODES", "[]"))
     try:
@@ -114,7 +115,7 @@ def _load_nodes():
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("vpn")
 
-# ---------------- ÐÐ ----------------
+# ---------------- БД ----------------
 def db():
     c = sqlite3.connect(DB_PATH); c.row_factory = sqlite3.Row; return c
 
@@ -125,7 +126,7 @@ def init_db():
             trial_until INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0,
             ref TEXT, invited INTEGER DEFAULT 0, created INTEGER,
             refunded INTEGER DEFAULT 0, node_pref TEXT DEFAULT '', provisioned INTEGER DEFAULT 0)""")
-        # Ð¼Ð¸Ð³ÑÐ°ÑÐ¸Ñ: Ð´Ð¾Ð±Ð°Ð²Ð¸ÑÑ Ð½Ð¾Ð²ÑÐµ ÐºÐ¾Ð»Ð¾Ð½ÐºÐ¸ Ð² ÑÑÑÐµÑÑÐ²ÑÑÑÑÑ ÑÐ°Ð±Ð»Ð¸ÑÑ
+        # миграция: добавить новые колонки в существующую таблицу
         cols = {r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()}
         for name, decl in (("node_pref", "TEXT DEFAULT ''"), ("provisioned", "INTEGER DEFAULT 0")):
             if name not in cols:
@@ -142,20 +143,20 @@ def init_db():
         c.execute("""CREATE TABLE IF NOT EXISTS payments(
             id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER, plan TEXT,
             stars INTEGER, charge_id TEXT, ts INTEGER, status TEXT)""")
-        # ÐÑÐµÑÐµÐ´Ñ Ð¿ÑÐ±Ð»Ð¸ÐºÐ°ÑÐ¸Ð¹: ÐºÐ¾Ð½ÑÐµÐ½Ñ-Ð¼Ð°ÑÐ¸Ð½Ð°. ÐÐ´Ð¸Ð½ Ð¿Ð¾ÑÑ â Ð¾Ð´Ð¸Ð½ ÐºÐ°Ð½Ð°Ð».
+        # Очередь публикаций: контент-машина. Один пост — один канал.
         c.execute("""CREATE TABLE IF NOT EXISTS posts(
             id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT, text TEXT,
             publish_at INTEGER, status TEXT DEFAULT 'queued',
             published_at INTEGER DEFAULT 0, created INTEGER)""")
-        # ÐÑÑÐ¸Ð±ÑÑÐ¸Ñ Ð¸ÑÑÐ¾ÑÐ½Ð¸ÐºÐ¾Ð² ÑÑÐ°ÑÐ¸ÐºÐ°: uid -> ÐºÐ¾Ð´ Ð¸ÑÑÐ¾ÑÐ½Ð¸ÐºÐ° Ð¸Ð· deep-link.
+        # Атрибуция источников трафика: uid -> код источника из deep-link.
         c.execute("""CREATE TABLE IF NOT EXISTS attrib(
             uid INTEGER PRIMARY KEY, src TEXT, ts INTEGER)""")
-        # ÐÑÐ¾Ð¼Ð¾ÐºÐ¾Ð´Ñ: ÐºÐ¾Ð´ -> ÑÑÐ¾Ðº -> Ð»Ð¸Ð¼Ð¸Ñ Ð¿ÑÐ¸Ð¼ÐµÐ½ÐµÐ½Ð¸Ð¹. Ð¡Ð°Ð¼ ÐºÐ¾Ð´ Ð½Ðµ ÑÑÐ°Ð½Ð¸Ð¼, ÑÐ¾Ð»ÑÐºÐ¾ ÑÑÑ.
+        # Промокоды: код -> срок -> лимит применений. Сам код не храним, только хэш.
         c.execute("""CREATE TABLE IF NOT EXISTS promo_codes(
             id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT UNIQUE,
             ptype TEXT, hours INTEGER, total INTEGER DEFAULT 1, used INTEGER DEFAULT 0,
             expires_at INTEGER DEFAULT 0, note TEXT DEFAULT '', created INTEGER)""")
-        # ÐÐ°ÐºÐ°Ð·Ñ Ð¾Ð¿Ð»Ð°ÑÑ Ð² ÑÑÐ±Ð»ÑÑ (Ð²Ð½Ðµ Telegram).
+        # Заказы оплаты в рублях (вне Telegram).
         c.execute("""CREATE TABLE IF NOT EXISTS pay_orders(
             id TEXT PRIMARY KEY, uid INTEGER, plan TEXT, amount INTEGER, days INTEGER,
             email TEXT, status TEXT, provider TEXT, created INTEGER, paid_at INTEGER)""")
@@ -183,9 +184,9 @@ def set_user(uid, **kw):
             c.execute("UPDATE users SET " + ",".join(f"{k}=?" for k in kw) + " WHERE uid=?",
                       (*kw.values(), uid))
 
-# ---------------- ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ° ----------------
+# ---------------- Подписка ----------------
 def node_link(n, uuid_, tag):
-    """Ð¡ÑÑÐ»ÐºÐ° Ð½Ð° Ð½Ð¾Ð´Ñ. ÐÑÑÑÑÑÑÐ²ÑÑÑÐ¸Ðµ Ð¿Ð¾Ð»Ñ Ð½Ðµ Ð´Ð¾Ð»Ð¶Ð½Ñ ÑÐ¾Ð½ÑÑÑ Ð²ÑÐ´Ð°ÑÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸."""
+    """Ссылка на ноду. Отсутствующие поля не должны ронять выдачу подписки."""
     ntype = n.get("type", "reality")
     host = n.get("host", "")
     port = n.get("port", 443)
@@ -240,7 +241,7 @@ def build_sub(uid, uuid_, until):
     body = "\n".join(links)
     b64 = base64.b64encode(body.encode()).decode()
     left_days = max(0, (until - int(time.time())) // 86400)
-    total = left_days * 86400 * 1024 * 1024 * 10  # 10 ÐÐ±Ð¸Ñ/Ñ â Ð¿Ð¾ÑÐ¾Ð»Ð¾Ðº ÑÐ°ÑÐ¸ÑÐ°
+    total = left_days * 86400 * 1024 * 1024 * 10  # 10 Мбит/с — потолок тарифа
     info = ("profile-title=" + base64.b64encode("Zashishchennyj dostup".encode()).decode() +
             f"\nsubscription-userinfo: upload=0; download=0; total={total}; expire={until}")
     return b64, info, links
@@ -249,7 +250,7 @@ def build_sub(uid, uuid_, until):
 def sub_url(uuid_):
     return f"https://{SUB_HOST}/sub/{uuid_}"
 
-# ---------------- ÐÐ¾Ð³Ð¸ÐºÐ° Ð´Ð¾ÑÑÑÐ¿Ð° ----------------
+# ---------------- Логика доступа ----------------
 def state_of(u):
     now = int(time.time())
     if u.get("sub_until", 0) > now: return "active", u["sub_until"]
@@ -264,7 +265,7 @@ def grant_days(uid, days):
     return until
 
 async def provision(uid):
-    """Ð¡Ð¾Ð·Ð´Ð°ÑÑ ÐºÐ»Ð¸ÐµÐ½ÑÐ° Xray Ð½Ð° Ð½Ð¾Ð´Ð°Ñ Ð´Ð»Ñ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ. UUID = ÐµÐ³Ð¾ Ð»Ð¸ÑÐ½ÑÐ¹ uuid."""
+    """Создать клиента Xray на нодах для пользователя. UUID = его личный uuid."""
     u = get_user(uid)
     uuid_ = u["uuid"]
     if u.get("provisioned") and await xray_admin.ensure_client(uuid_):
@@ -290,17 +291,17 @@ def register_ref(uid, payload):
     u = get_user(uid)
     if u.get("ref"): return
     set_user(uid, ref=str(inv))
-    # ÐÑÐ¸Ð³Ð»Ð°ÑÑÐ½Ð½ÑÐ¹ Ð¿Ð¾Ð»ÑÑÐ°ÐµÑ +1 Ð´ÐµÐ½Ñ ÑÑÐ°Ð·Ñ. ÐÐ¾Ð½ÑÑ Ð¿ÑÐ¸Ð³Ð»Ð°ÑÐ¸Ð²ÑÐµÐ¼Ñ (+7 Ð´Ð½ÐµÐ¹ Ð·Ð° 3 Ð´ÑÑÐ·ÐµÐ¹)
-    # Ð½Ð°ÑÐ¸ÑÐ»ÑÐµÑÑÑ Ð¿Ð¾ÑÐ»Ðµ Ð¿ÐµÑÐ²Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÑ Ð¿ÑÐ¸Ð³Ð»Ð°ÑÑÐ½Ð½Ð¾Ð³Ð¾ â Ð² on_pay.
+    # Приглашённый получает +1 день сразу. Бонус пригласившему (+7 дней за 3 друзей)
+    # начисляется после первой оплаты приглашённого — в on_pay.
     try:
         grant_days(uid, 1)
         log.info("ref bonus +1d to invitee uid=%s inviter=%s", uid, inv)
     except Exception as e:
         log.warning("ref invitee bonus failed: %s", e)
 
-# ---------------- Ð¡ÐºÐ¾ÑÐ¾ÑÑÑ Ð´Ð¾ Ð½Ð¾Ð´ ----------------
+# ---------------- Скорость до нод ----------------
 async def probe_node(host, port=443, timeout=4.0, rounds=2):
-    """TCP-ÑÑÐºÐ¾Ð¿Ð¾Ð¶Ð°ÑÐ¸Ðµ Ð´Ð¾ Ð½Ð¾Ð´Ñ: ÑÐµÐ¼ Ð¼ÐµÐ½ÑÑÐµ, ÑÐµÐ¼ Ð±ÑÑÑÑÐµÐµ Ð¼Ð°ÑÑÑÑÑ Ð¾Ñ ÑÐµÑÐ²ÐµÑÐ°."""
+    """TCP-рукопожатие до ноды: чем меньше, тем быстрее маршрут от сервера."""
     best = None
     for _ in range(rounds):
         t0 = time.perf_counter()
@@ -323,43 +324,43 @@ async def rank_nodes():
     rows.sort(key=lambda r: (r["ms"] is None, r["ms"] if r["ms"] is not None else 0))
     return rows
 
-# ---------------- Ð¢ÐµÐºÑÑÑ ----------------
-HELLO = ("<b>ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</b>\n\n"
-         "ÐÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½Ð¾Ðµ ÑÐ¸ÑÑÐ¾Ð²Ð°Ð½Ð½Ð¾Ðµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ðº ÑÐµÑÐ²ÐµÑÐ°Ð¼ ÑÐµÑÐ²Ð¸ÑÐ°: ÑÑÐ°Ð±Ð¸Ð»ÑÐ½ÑÐ¹ "
-         "Ð·Ð°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ ÐºÐ°Ð½Ð°Ð» Ð² ÑÐµÑÑÑ, Ð³Ð´Ðµ Ð¾Ð±ÑÑÐ½ÑÐ¹ Ð¼Ð¾Ð±Ð¸Ð»ÑÐ½ÑÐ¹ Ð¸Ð½ÑÐµÑÐ½ÐµÑ ÑÐ°Ð±Ð¾ÑÐ°ÐµÑ Ð¿Ð»Ð¾ÑÐ¾.\n\n"
-         "â¢ ÐÐ¿Ð»Ð°ÑÐ° Ð² Telegram Stars, Ð±ÐµÐ· ÐºÐ°ÑÑ\n"
-         "â¢ Ð£ÑÑÐ°Ð½Ð¾Ð²ÐºÐ° Ð·Ð° Ð¼Ð¸Ð½ÑÑÑ, Ð±ÐµÐ· ÑÐµÐ³Ð¸ÑÑÑÐ°ÑÐ¸Ð¸\n"
-         f"â¢ ÐÐµÑÐ¿Ð»Ð°ÑÐ½ÑÐ¹ ÑÑÐ¸Ð°Ð» {TRIAL_HOURS} Ñ ({TRIAL_GB} ÐÐ)\n\n"
-         "ÐÐ°Ð¶Ð¼Ð¸ÑÐµ Â«ÐÐ¾Ð¿ÑÐ¾Ð±Ð¾Ð²Ð°ÑÑÂ», ÑÑÐ¾Ð±Ñ Ð½Ð°ÑÐ°ÑÑ.")
+# ---------------- Тексты ----------------
+HELLO = ("<b>Защищённый доступ</b>\n\n"
+         "Персональное шифрованное подключение к серверам сервиса: стабильный "
+         "защищённый канал в сетях, где обычный мобильный интернет работает плохо.\n\n"
+         "• Оплата в Telegram Stars, без карт\n"
+         "• Установка за минуту, без регистрации\n"
+         f"• Бесплатный триал {TRIAL_HOURS} ч ({TRIAL_GB} ГБ)\n\n"
+         "Нажмите «Попробовать», чтобы начать.")
 
 def kb_plans(uid=None):
-    rows = [[InlineKeyboardButton(text=f"{name} â {stars} â­", callback_data=f"pay:{k}")]
+    rows = [[InlineKeyboardButton(text=f"{name} — {stars} ⭐", callback_data=f"pay:{k}")]
             for k, (stars, _, name) in PLANS.items()]
-    rows.append([InlineKeyboardButton(text="ð ÐÐ¾Ð¿ÑÐ¾Ð±Ð¾Ð²Ð°ÑÑ Ð±ÐµÑÐ¿Ð»Ð°ÑÐ½Ð¾", callback_data="trial")])
-    rows.append([InlineKeyboardButton(text="ð³ ÐÐ¿Ð»Ð°ÑÐ¸ÑÑ ÐºÐ°ÑÑÐ¾Ð¹ (â½)", url=f"https://{SUB_HOST}/pay?uid={uid or ''}")])
-    rows.append([InlineKeyboardButton(text="ð ÐÐ°Ðº Ð¿Ð¾Ð´ÐºÐ»ÑÑÐ¸ÑÑ (Ð±ÐµÐ· Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
-                 InlineKeyboardButton(text="â¡ Ð¡ÐºÐ¾ÑÐ¾ÑÑÑ ÑÐµÑÐ²ÐµÑÐ¾Ð²", callback_data="speed")])
-    # ÐÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½Ð°Ñ ÑÑÑÐ»ÐºÐ°: Ð¼ÐµÑÐºÐ° Ð¿ÑÐ¸Ð³Ð»Ð°ÑÐ¸Ð²ÑÐµÐ³Ð¾, ÑÑÐ¾Ð±Ñ Ð¿ÐµÑÐµÑÐ¾Ð´ Ð·Ð°ÑÑÐ¸ÑÐ°Ð»ÑÑ.
+    rows.append([InlineKeyboardButton(text="🎁 Попробовать бесплатно", callback_data="trial")])
+    rows.append([InlineKeyboardButton(text="💳 Оплатить картой (₽)", url=f"https://{SUB_HOST}/pay?uid={uid or ''}")])
+    rows.append([InlineKeyboardButton(text="📖 Как подключить (без Telegram)", url=f"https://{SUB_HOST}/?uid={uid or ''}"),
+                 InlineKeyboardButton(text="⚡ Скорость серверов", callback_data="speed")])
+    # Персональная ссылка: метка пригласившего, чтобы переход засчитался.
     invite_url = mira_ref.mira_link()
     try:
         if uid:
             invite_url = mira_ref.personal_link(uid)
     except Exception:
         pass
-    rows.append([InlineKeyboardButton(text="ð¤ Mira â Ð±Ð¾Ð½ÑÑ %d Ð´Ð½." % mira_ref.MIRA_BONUS_DAYS,
+    rows.append([InlineKeyboardButton(text="🤖 Mira — бонус %d дн." % mira_ref.MIRA_BONUS_DAYS,
                                      url=invite_url)])
-    rows.append([InlineKeyboardButton(text="ð§¾ Ð§ÐµÐº (ÐÐÐ)", callback_data="receipt"),
-                 InlineKeyboardButton(text="ð ÐÑÐµÑÑÐ° Ð¸ Ð¿ÑÐ°Ð²Ð¸Ð»Ð°", url=f"https://{SUB_HOST}/terms")])
+    rows.append([InlineKeyboardButton(text="🧾 Чек (НПД)", callback_data="receipt"),
+                 InlineKeyboardButton(text="📄 Оферта и правила", url=f"https://{SUB_HOST}/terms")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
-# ---------------- Ð Ð¾ÑÑÐµÑ ----------------
+# ---------------- Роутер ----------------
 router = Router()
 
 @router.message(Command("start"))
 async def cmd_start(message, command: CommandObject):
     payload = (command.args or "").strip()
     if payload: register_ref(message.from_user.id, payload)
-    # ÐÑÑÐ¸Ð±ÑÑÐ¸Ñ: ÐºÐ¾Ð´ Ð¸ÑÑÐ¾ÑÐ½Ð¸ÐºÐ° ÑÑÐ°ÑÐ¸ÐºÐ° Ð¸Ð· deep-link (?start=src_xxx).
+    # Атрибуция: код источника трафика из deep-link (?start=src_xxx).
     src = parse_src(payload)
     if src:
         try:
@@ -368,7 +369,7 @@ async def cmd_start(message, command: CommandObject):
                           (message.from_user.id, src, int(time.time())))
         except Exception as e:
             log.warning("attrib write failed: %s", e)
-    # ÐÐ°ÑÑÐ½ÑÑÐºÐ° Mira: Ð¿ÑÐ¸ÑÐ¾Ð´ Ð¿Ð¾ ÑÑÑÐ»ÐºÐµ mira_<uid> -> ÑÑÑÑ Ð¿ÐµÑÐµÑÐ¾Ð´Ð° + Ð±Ð¾Ð½ÑÑÐ½ÑÐµ Ð´Ð½Ð¸.
+    # Партнёрка Mira: приход по ссылке mira_<uid> -> учёт перехода + бонусные дни.
     if mira_ref.is_mira_payload(payload):
         src = mira_ref.mira_src_uid(payload)
         if src and src != message.from_user.id:
@@ -378,7 +379,7 @@ async def cmd_start(message, command: CommandObject):
                         log.info("mira attrib already counted uid=%s", message.from_user.id)
                     else:
                         mira_ref.record_attrib(c, message.from_user.id, src)
-                        # ÐÐ½Ð¸ â Ð¿ÑÐ¸Ð³Ð»Ð°ÑÐ¸Ð²ÑÐµÐ¼Ñ (Ð¾Ð½ Ð¿ÑÐ¸Ð²ÑÐ» ÑÐµÐ»Ð¾Ð²ÐµÐºÐ°), Ð¿ÑÐ¸Ð³Ð»Ð°ÑÑÐ½Ð½Ð¾Ð¼Ñ â 1 Ð´ÐµÐ½Ñ.
+                        # Дни — пригласившему (он привёл человека), приглашённому — 1 день.
                         grant_days(src, mira_ref.MIRA_BONUS_DAYS)
                         grant_days(message.from_user.id, mira_ref.MIRA_INVITEE_DAYS)
                         log.info("mira attrib uid=%s src=%s inviter +%sd, invitee +%sd",
@@ -386,7 +387,7 @@ async def cmd_start(message, command: CommandObject):
                                  mira_ref.MIRA_INVITEE_DAYS)
             except Exception as e:
                 log.warning("mira attrib failed: %s", e)
-    # Deep-link Ð¸Ð· Mini App: Â«ÐÑÐ¿Ð¸ÑÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑÂ» -> ÑÑÐ°Ð·Ñ ÑÑÑÑ Ð½Ð° Ð²ÑÐ±ÑÐ°Ð½Ð½ÑÐ¹ ÑÐ°ÑÐ¸Ñ
+    # Deep-link из Mini App: «Купить подписку» -> сразу счёт на выбранный тариф
     if payload.startswith("buy_"):
         plan = payload[4:].split("_")[0]
         if plan in PLANS:
@@ -396,7 +397,7 @@ async def cmd_start(message, command: CommandObject):
 
 
 async def send_plan_invoice(uid, plan, message, bot: Bot = None):
-    """ÐÑÑÑÐ°Ð²Ð»ÑÐµÑ ÑÑÑÑ Stars Ð·Ð° ÑÐ°ÑÐ¸Ñ. ÐÐ±ÑÐ°Ñ ÑÐ¾ÑÐºÐ° Ð´Ð»Ñ ÐºÐ½Ð¾Ð¿Ð¾Ðº Ð¸ deep-link."""
+    """Выставляет счёт Stars за тариф. Общая точка для кнопок и deep-link."""
     stars, days, name = PLANS[plan]
     now = int(time.time())
     with db() as c:
@@ -408,11 +409,11 @@ async def send_plan_invoice(uid, plan, message, bot: Bot = None):
             (uid, plan, now - 600)).fetchone()
     if recent:
         u = get_user(uid)
-        await message.answer("Ð­ÑÐ¾Ñ ÑÐ°ÑÐ¸Ñ ÑÐ¶Ðµ Ð¾Ð¿Ð»Ð°ÑÐµÐ½ â Ð²ÑÐ¾ÑÐ¾Ð¹ ÑÑÑÑ Ð²ÑÑÑÐ°Ð²Ð»ÑÑÑ Ð½Ðµ Ð±ÑÐ´Ñ.\n\n"
-                             "ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ°:\n<code>{}</code>".format(sub_url(u["uuid"])), parse_mode=ParseMode.HTML)
+        await message.answer("Этот тариф уже оплачен — второй счёт выставлять не буду.\n\n"
+                             "Подписка:\n<code>{}</code>".format(sub_url(u["uuid"])), parse_mode=ParseMode.HTML)
         return
     if pending:
-        await message.answer("Ð¡ÑÑÑ Ð½Ð° ÑÑÐ¾Ñ ÑÐ°ÑÐ¸Ñ ÑÐ¶Ðµ Ð²ÑÑÑÐ°Ð²Ð»ÐµÐ½ Ð¸ Ð¶Ð´ÑÑ Ð¾Ð¿Ð»Ð°ÑÑ. ÐÑÐ¾Ð²ÐµÑÑÑÐµ ÑÐ¾Ð¾Ð±ÑÐµÐ½Ð¸Ñ Ñ Ð¾Ð¿Ð»Ð°ÑÐ¾Ð¹.")
+        await message.answer("Счёт на этот тариф уже выставлен и ждёт оплаты. Проверьте сообщения с оплатой.")
         return
     with db() as c:
         c.execute("INSERT INTO invoices(uid,plan,stars,ts,status) VALUES(?,?,?,?,?)",
@@ -421,70 +422,70 @@ async def send_plan_invoice(uid, plan, message, bot: Bot = None):
     await b.send_invoice(
         chat_id=uid,
         title=name,
-        description=f"ÐÐ¾ÑÑÑÐ¿ {name} Ðº Ð·Ð°ÑÐ¸ÑÑÐ½Ð½Ð¾Ð¼Ñ ÐºÐ°Ð½Ð°Ð»Ñ",
+        description=f"Доступ {name} к защищённому каналу",
         payload=f"vpn_{plan}_{uid}",
         provider_token="",
         currency="XTR",
-        prices=[LabeledPrice(label=f"{name} Ð´Ð¾ÑÑÑÐ¿Ð°", amount=stars)],
+        prices=[LabeledPrice(label=f"{name} доступа", amount=stars)],
     )
 
-RUB_PER_STAR = float(os.getenv("RUB_PER_STAR", "1.2"))  # ÐºÑÑÑ Stars -> ÑÑÐ±Ð»Ñ Ð´Ð»Ñ ÑÐµÐºÐ° ÐÐÐ
+RUB_PER_STAR = float(os.getenv("RUB_PER_STAR", "1.2"))  # курс Stars -> рубль для чека НПД
 
 
 async def cb_receipt_simple(message, bot: Bot):
-    """ÐÐ°ÑÐ²ÐºÐ° Ð½Ð° ÑÐµÐº ÐÐÐ: ÑÑÐ¾Ð´Ð¸Ñ Ð°Ð´Ð¼Ð¸Ð½Ð¸ÑÑÑÐ°ÑÐ¾ÑÑ, ÑÐµÐº ÑÐ¾ÑÐ¼Ð¸ÑÑÐµÑÑÑ Ð²ÑÑÑÐ½ÑÑ."""
+    """Заявка на чек НПД: уходит администратору, чек формируется вручную."""
     uid = message.from_user.id
     u = get_user(uid)
     st, until = state_of(u)
     if st == "none":
-        await message.answer("Ð¡Ð½Ð°ÑÐ°Ð»Ð° Ð½ÑÐ¶Ð½Ð° Ð¾Ð¿Ð»Ð°ÑÐ° â Ð·Ð°ÑÐ²ÐºÐ° Ð½Ð° ÑÐµÐº Ð¿Ð¾ÑÐ²Ð¸ÑÑÑ Ð¿Ð¾ÑÐ»Ðµ Ð¾Ð¿Ð»Ð°ÑÑ ÑÐ°ÑÐ¸ÑÐ°.",
+        await message.answer("Сначала нужна оплата — заявка на чек появится после оплаты тарифа.",
                              parse_mode=ParseMode.HTML); return
     with db() as c:
         rows = c.execute("SELECT plan, stars, ts FROM payments WHERE uid=? AND status='paid' "
                          "ORDER BY ts DESC LIMIT 10", (uid,)).fetchall()
     if not rows:
-        await message.answer("ÐÐ¿Ð»Ð°Ñ Ð¿Ð¾ÐºÐ° Ð½Ðµ Ð±ÑÐ»Ð¾ â Ð·Ð°ÑÐ²ÐºÐ° Ð½Ð° ÑÐµÐº Ð¿Ð¾ÑÐ²Ð¸ÑÑÑ Ð¿Ð¾ÑÐ»Ðµ Ð¾Ð¿Ð»Ð°ÑÑ ÑÐ°ÑÐ¸ÑÐ°.",
+        await message.answer("Оплат пока не было — заявка на чек появится после оплаты тарифа.",
                              parse_mode=ParseMode.HTML); return
     total_stars = sum(r["stars"] for r in rows)
     total_rub = total_stars * RUB_PER_STAR
     plan = rows[0]["plan"]
     await bot.send_message(ADMIN_ID, (
-        "<b>ÐÐ°ÑÐ²ÐºÐ° Ð½Ð° ÑÐµÐº ÐÐÐ</b>\n"
+        "<b>Заявка на чек НПД</b>\n"
         f"Telegram ID: {uid}\n"
-        f"ÐÐ»Ð°ÑÐµÐ»ÑÑÐ¸Ðº: {u.get('name') or 'â'}\n"
-        f"Ð¢Ð°ÑÐ¸Ñ: {plan}\n"
-        f"Ð¡ÑÐ¼Ð¼Ð°: {total_stars} â­ = {total_rub:.2f} â½\n"
-        f"ÐÐ¿Ð»Ð°Ñ: {len(rows)}\n"
-        f"ÐÐµÑÐ¸Ð¾Ð´ Ð´Ð¾: {time.strftime('%d.%m.%Y', time.localtime(until))}\n\n"
-        f"Ð§ÐµÐº ÑÐ¾ÑÐ¼Ð¸ÑÑÐµÑÑÑ ÑÐµÑÐµÐ· Â«ÐÐ¾Ð¹ Ð½Ð°Ð»Ð¾Ð³Â» Ð½Ð° ÐÐÐ Ð¸ÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ. Ð¡ÑÐ°ÑÑÑ: Ð² ÑÐ°Ð±Ð¾ÑÐµ."),
+        f"Плательщик: {u.get('name') or '—'}\n"
+        f"Тариф: {plan}\n"
+        f"Сумма: {total_stars} ⭐ = {total_rub:.2f} ₽\n"
+        f"Оплат: {len(rows)}\n"
+        f"Период до: {time.strftime('%d.%m.%Y', time.localtime(until))}\n\n"
+        f"Чек формируется через «Мой налог» на ИНН исполнителя. Статус: в работе."),
         parse_mode=ParseMode.HTML)
-    await message.answer("ÐÐ°ÑÐ²ÐºÐ° Ð½Ð° ÑÐµÐº Ð¾ÑÐ¿ÑÐ°Ð²Ð»ÐµÐ½Ð°. Ð§ÐµÐº (ÐÐÐ) Ð±ÑÐ´ÐµÑ Ð²ÑÐ´Ð°Ð½ Ð² Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÑ.",
+    await message.answer("Заявка на чек отправлена. Чек (НПД) будет выдан в поддержку.",
                          parse_mode=ParseMode.HTML)
 
 
 @router.callback_query(F.data == "support")
 async def cb_support(call):
-    """ÐÐ½Ð¾Ð¿ÐºÐ° Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÐ¸: Ð²ÐµÐ´ÑÑ Ð² ÑÐ°Ñ ÑÐ°Ð¿Ð¿Ð¾ÑÑÐ° Ð¸ Ð² Ð»Ð¸Ð´-Ð¼Ð°Ð³Ð½Ð¸Ñ Ñ ÑÐ°Ð·Ð±Ð¾ÑÐ¾Ð¼."""
+    """Кнопка поддержки: ведёт в чат саппорта и в лид-магнит с разбором."""
     await call.answer()
     su = SUPPORT_USER or os.getenv("BOT_USERNAME", "zashishchenny_dostup_bot")
     await call.message.answer(
-        "<b>ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°</b>\n\n"
-        "ÐÐ°Ð¿Ð¸ÑÐ¸ÑÐµ, ÑÑÐ¾ Ð¿ÑÐ¾Ð¸Ð·Ð¾ÑÐ»Ð¾: ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð¾, ÑÐµÑÑ (Wi-Fi Ð¸Ð»Ð¸ Ð¼Ð¾Ð±Ð¸Ð»ÑÐ½Ð°Ñ), "
-        "Ð²Ð¾ ÑÐºÐ¾Ð»ÑÐºÐ¾ Ð¸ ÑÑÐ¾ Ð¿Ð¾ÐºÐ°Ð·ÑÐ²Ð°ÐµÑ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ.\n\n"
-        f"Ð§Ð°Ñ Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÐ¸: @{su}\n\n"
-        "ÐÐ¾ÐºÐ° Ð¶Ð´ÑÑÐµ â Ð¿Ð°Ð¼ÑÑÐºÐ° Â«Ð·Ð½Ð°ÑÐ¾Ðº Ð³Ð¾ÑÐ¸Ñ, Ð° ÑÑÐ°ÑÐ¸ÐºÐ° Ð½ÐµÑÂ»: /lead diagnostics",
+        "<b>Поддержка</b>\n\n"
+        "Напишите, что произошло: устройство, сеть (Wi-Fi или мобильная), "
+        "во сколько и что показывает приложение.\n\n"
+        f"Чат поддержки: @{su}\n\n"
+        "Пока ждёте — памятка «значок горит, а трафика нет»: /lead diagnostics",
         parse_mode=ParseMode.HTML)
 
 
 @router.callback_query(F.data == "receipt")
 async def cb_receipt(call, bot: Bot):
-    await call.answer("ÐÐ°ÑÐ²ÐºÐ° Ð¾ÑÐ¿ÑÐ°Ð²Ð»ÐµÐ½Ð°")
+    await call.answer("Заявка отправлена")
     await cb_receipt_simple(call.message, bot)
 
 
 @router.message(Command("receipt"))
 async def cmd_receipt(message, bot: Bot):
-    """ÐÐ°ÑÐ²ÐºÐ° Ð½Ð° ÑÐµÐº ÐÐÐ."""
+    """Заявка на чек НПД."""
     await cb_receipt_simple(message, bot)
 
 
@@ -495,89 +496,89 @@ async def cmd_my(message):
     if st == "none":
         u = get_user(message.from_user.id)
         was_trial = bool(u.get("trial_used"))
-        head = ("ÐÑÐ¾Ð±Ð½ÑÐ¹ Ð¿ÐµÑÐ¸Ð¾Ð´ Ð·Ð°Ð²ÐµÑÑÑÐ½ â Ð´Ð¾ÑÑÑÐ¿ Ð¾ÑÐºÐ»ÑÑÑÐ½.\n\n"
-                if was_trial else "ÐÐ¾ÑÑÑÐ¿Ð° Ð¿Ð¾ÐºÐ° Ð½ÐµÑ.\n\n")
-        await message.answer(head + "ÐÑÐ¾Ð´Ð»Ð¸ÑÐµ Ð´Ð¾ÑÑÑÐ¿ â Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¸ Ð¼Ð°ÑÑÑÑÑÑ Ð¾ÑÑÐ°ÑÑÑÑ ÑÐµÐ¼Ð¸ Ð¶Ðµ.",
+        head = ("Пробный период завершён — доступ отключён.\n\n"
+                if was_trial else "Доступа пока нет.\n\n")
+        await message.answer(head + "Продлите доступ — подписка и маршруты остаются теми же.",
                              parse_mode=ParseMode.HTML, reply_markup=kb_plans(message.from_user.id)); return
     days = max(0, (until - int(time.time())) // 86400)
-    label = "ÐÐ¿Ð»Ð°ÑÐµÐ½Ð½Ð°Ñ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ°" if st == "active" else "ÐÑÐ¾Ð±Ð½ÑÐ¹ Ð¿ÐµÑÐ¸Ð¾Ð´"
+    label = "Оплаченная подписка" if st == "active" else "Пробный период"
     await message.answer(
-        f"<b>{label}</b>\nÐÑÑÐ°Ð»Ð¾ÑÑ: {days} Ð´Ð½. (Ð´Ð¾ {time.strftime('%d.%m.%Y', time.localtime(until))})\n\n"
-        f"Ð¡ÑÑÐ»ÐºÐ°-Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ°:\n<code>{sub_url(u['uuid'])}</code>\n\n"
-        "ÐÐ¼Ð¿Ð¾ÑÑÐ¸ÑÑÐ¹ÑÐµ ÐµÑ Ð² ÐºÐ»Ð¸ÐµÐ½Ñ: Happ / v2rayNG / Streisand / NekoBox â Â«ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ¸Â» â Â«+Â».",
+        f"<b>{label}</b>\nОсталось: {days} дн. (до {time.strftime('%d.%m.%Y', time.localtime(until))})\n\n"
+        f"Ссылка-подписка:\n<code>{sub_url(u['uuid'])}</code>\n\n"
+        "Импортируйте её в клиент: Happ / v2rayNG / Streisand / NekoBox → «Подписки» → «+».",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="ð ÐÑÐºÑÑÑÑ Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}")],
-            [InlineKeyboardButton(text="ð³ Ð¢Ð°ÑÐ¸ÑÑ Ð¸ Ð¾Ð¿Ð»Ð°ÑÐ°", url=f"https://{SUB_HOST}/app")],
-            [InlineKeyboardButton(text="â¡ ÐÑÐ¾Ð²ÐµÑÐ¸ÑÑ ÑÐºÐ¾ÑÐ¾ÑÑÑ", callback_data="speed"),
-             InlineKeyboardButton(text="ð§¾ Ð§ÐµÐº (ÐÐÐ)", callback_data="receipt")],
-            [InlineKeyboardButton(text="ð¢ ÐÐ°Ð½Ð°Ð» ÑÐµÑÐ²Ð¸ÑÐ°", url=CHANNEL_URL)],
+            [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}")],
+            [InlineKeyboardButton(text="💳 Тарифы и оплата", url=f"https://{SUB_HOST}/app")],
+            [InlineKeyboardButton(text="⚡ Проверить скорость", callback_data="speed"),
+             InlineKeyboardButton(text="🧾 Чек (НПД)", callback_data="receipt")],
+            [InlineKeyboardButton(text="📢 Канал сервиса", url=CHANNEL_URL)],
         ]))
 
 @router.message(Command("reprovision"))
 async def cmd_reprovision(message):
-    """ÐÐµÑÐµÑÐ¾Ð·Ð´Ð°ÑÑ ÐºÐ»Ð¸ÐµÐ½ÑÐ° Xray (ÐµÑÐ»Ð¸ ÑÐµÑÐ²ÐµÑ ÑÐ±ÑÐ¾ÑÐ¸Ð» ÐºÐ¾Ð½ÑÐ¸Ð³)."""
+    """Пересоздать клиента Xray (если сервер сбросил конфиг)."""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     set_user(message.from_user.id, provisioned=0)
     ok = await provision(message.from_user.id)
-    await message.answer("ÐÐµÑÐµÑÐ¾Ð·Ð´Ð°Ð½Ð¾." if ok else "ÐÐµ Ð¿Ð¾Ð»ÑÑÐ¸Ð»Ð¾ÑÑ â Ð¿ÑÐ¾Ð²ÐµÑÑÑÐµ /api/nodes.",
+    await message.answer("Пересоздано." if ok else "Не получилось — проверьте /api/nodes.",
                          parse_mode=ParseMode.HTML)
 
 @router.message(Command("speed"))
 async def cmd_speed(message):
-    await message.answer("ÐÐ°Ð¼ÐµÑÑÑ ÑÐºÐ¾ÑÐ¾ÑÑÑ Ð´Ð¾ ÑÐµÑÐ²ÐµÑÐ¾Ð²â¦")
+    await message.answer("Замеряю скорость до серверов…")
     rows = await rank_nodes()
     lines = []
     for i, r in enumerate(rows, 1):
-        mark = "ð" if i == 1 else " "
-        val = f"{r['ms']} Ð¼Ñ" if r["ms"] is not None else "Ð½ÐµÑ Ð¾ÑÐ²ÐµÑÐ°"
-        lines.append(f"{mark} {i}. <b>{html.escape(r['name'])}</b> â {val}")
+        mark = "🏅" if i == 1 else " "
+        val = f"{r['ms']} мс" if r["ms"] is not None else "нет ответа"
+        lines.append(f"{mark} {i}. <b>{html.escape(r['name'])}</b> — {val}")
     best = rows[0]["name"] if rows else ""
     cur = (get_user(message.from_user.id).get("node_pref") or "")
-    tail = ("\n\nÐÑÑÑÑÐµÐµ Ð²ÑÐµÐ³Ð¾ Ð¾ÑÐ²ÐµÑÐ°ÐµÑ: <b>" + html.escape(best) + "</b>.\n"
-            "ÐÐ°Ð¼ÐµÑ Ð¸Ð´ÑÑ Ñ ÑÐµÑÐ²ÐµÑÐ°, Ð¿Ð¾ÑÑÐ¾Ð¼Ñ Ð¾ÑÐºÐ»Ð¸Ðº Ñ Ð²Ð°Ñ Ð¼Ð¾Ð¶ÐµÑ Ð¾ÑÐ»Ð¸ÑÐ°ÑÑÑÑ.\n"
-            "Ð§ÑÐ¾Ð±Ñ Ð·Ð°ÐºÑÐµÐ¿Ð¸ÑÑ ÑÑÐ¾Ñ Ð¼Ð°ÑÑÑÑÑ: /node " + best)
+    tail = ("\n\nБыстрее всего отвечает: <b>" + html.escape(best) + "</b>.\n"
+            "Замер идёт с сервера, поэтому отклик у вас может отличаться.\n"
+            "Чтобы закрепить этот маршрут: /node " + best)
     if cur:
-        tail += "\nÐ¡ÐµÐ¹ÑÐ°Ñ Ð·Ð°ÐºÑÐµÐ¿Ð»ÑÐ½: <b>" + html.escape(cur) + "</b>"
-    await message.answer("ÐÐ°Ð´ÐµÑÐ¶ÐºÐ° Ð´Ð¾ ÑÐµÑÐ²ÐµÑÐ¾Ð²:\n" + "\n".join(lines) + tail,
+        tail += "\nСейчас закреплён: <b>" + html.escape(cur) + "</b>"
+    await message.answer("Задержка до серверов:\n" + "\n".join(lines) + tail,
                          parse_mode=ParseMode.HTML)
 
 @router.message(Command("status"))
 async def cmd_status(message):
-    """Ð¡ÑÐ°ÑÑÑ Ð¼Ð°ÑÑÑÑÑÐ¾Ð² + Ð³Ð¾ÑÐ¾Ð²ÑÐµ ÑÑÑÐ»ÐºÐ¸ + Ð¿Ð¾Ð´ÑÐºÐ°Ð·ÐºÐ° Ð¿ÑÐ¾ ÐºÐ¾Ð½ÑÐ»Ð¸ÐºÑ VPN."""
+    """Статус маршрутов + готовые ссылки + подсказка про конфликт VPN."""
     u = get_user(message.from_user.id)
     rows = await rank_nodes()
     alive = [r for r in rows if r.get("ms") is not None]
     if not alive:
-        await message.answer("ÐÐ°ÑÑÑÑÑÑ Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð¾ Ð½Ðµ Ð¾ÑÐ²ÐµÑÐ°ÑÑ Ð½Ð° Ð·Ð°Ð¼ÐµÑ. Ð£Ð¶Ðµ Ð¿ÑÐ¾Ð²ÐµÑÑÐµÐ¼.")
+        await message.answer("Маршруты временно не отвечают на замер. Уже проверяем.")
         return
     nodes = ordered_nodes(message.from_user.id)
     best = alive[0]
-    lines = [f"Ð¡ÐµÑÐ²Ð¸Ñ ÑÐ°Ð±Ð¾ÑÐ°ÐµÑ. ÐÑÑÑÐ¸Ð¹ Ð¼Ð°ÑÑÑÑÑ: <b>{html.escape(str(best.get('name')))}</b> â {best['ms']} Ð¼Ñ",
-             f"ÐÑÐµÐ³Ð¾ Ð¼Ð°ÑÑÑÑÑÐ¾Ð²: {len(rows)}, Ð¶Ð¸Ð²ÑÑ: {len(alive)}"]
+    lines = [f"Сервис работает. Лучший маршрут: <b>{html.escape(str(best.get('name')))}</b> — {best['ms']} мс",
+             f"Всего маршрутов: {len(rows)}, живых: {len(alive)}"]
     links = []
     for n in nodes[:3]:
         l = node_link(n, u["uuid"], str(n.get("name")))
         if l: links.append((str(n.get("name")), l))
     if links:
-        lines.append("\n<b>ÐÐ¾ÑÐ¾Ð²ÑÐµ ÑÑÑÐ»ÐºÐ¸ (Ð½Ð°Ð¶Ð¼Ð¸ Ð¸ Ð²ÑÑÐ°Ð²Ñ Ð² ÐºÐ»Ð¸ÐµÐ½Ñ):</b>")
+        lines.append("\n<b>Готовые ссылки (нажми и вставь в клиент):</b>")
         for name, l in links:
-            lines.append(f"â¢ {html.escape(name)}\n<code>{html.escape(l)}</code>")
-    lines.append("\n<b>ÐÐ°Ð¶Ð½Ð¾:</b> Ð²ÑÐºÐ»ÑÑÐ¸ÑÐµ Ð´ÑÑÐ³Ð¸Ðµ VPN (ProtonVPN Ð¸ Ñ.Ð¿.) â Ð´Ð²Ð° VPN Ð¾Ð´Ð½Ð¾Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð¾ Ð½Ðµ ÑÐ°Ð±Ð¾ÑÐ°ÑÑ, "
-                 "Ð¸ ÑÑÐ°ÑÐ¸Ðº Ð¿Ð¾Ð¹Ð´ÑÑ Ð¼Ð¸Ð¼Ð¾ Ð½Ð°ÑÐµÐ³Ð¾ ÑÐµÑÐ²ÐµÑÐ°.")
-    lines.append("ÐÐ¾ÑÑÐ´Ð¾Ðº: Ð²ÐºÐ»ÑÑÐ¸ÑÐµ VPN Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ â Ð´Ð¾Ð¶Ð´Ð¸ÑÐµÑÑ ÑÑÐ°ÑÑÑÐ° Â«Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¾Â» â Ð¿Ð¾ÑÐ¾Ð¼ Ð¾ÑÐºÑÑÐ²Ð°Ð¹ÑÐµ Telegram.")
+            lines.append(f"• {html.escape(name)}\n<code>{html.escape(l)}</code>")
+    lines.append("\n<b>Важно:</b> выключите другие VPN (ProtonVPN и т.п.) — два VPN одновременно не работают, "
+                 "и трафик пойдёт мимо нашего сервера.")
+    lines.append("Порядок: включите VPN в клиенте → дождитесь статуса «подключено» → потом открывайте Telegram.")
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML,
                          disable_web_page_preview=True)
 
 
 @router.message(Command("connect"))
 async def cmd_connect(message):
-    """ÐÐ¾ÑÐ¾Ð²Ð°Ñ ÑÑÑÐ»ÐºÐ° Ð½Ð° Ð»ÑÑÑÐ¸Ð¹ Ð¼Ð°ÑÑÑÑÑ + ÐºÐ½Ð¾Ð¿ÐºÐ° Ð¸Ð¼Ð¿Ð¾ÑÑÐ° Ð² ÐºÐ»Ð¸ÐµÐ½Ñ."""
+    """Готовая ссылка на лучший маршрут + кнопка импорта в клиент."""
     u = get_user(message.from_user.id)
     st, until = state_of(u)
     if st == "none":
-        await message.answer("ÐÐ¾ÑÑÑÐ¿Ð° Ð¿Ð¾ÐºÐ° Ð½ÐµÑ. ÐÐ°Ð¶Ð¼Ð¸ÑÐµ Â«ÐÐ¾Ð¿ÑÐ¾Ð±Ð¾Ð²Ð°ÑÑÂ» Ð¸Ð»Ð¸ Ð²ÑÐ±ÐµÑÐ¸ÑÐµ ÑÐ°ÑÐ¸Ñ.",
+        await message.answer("Доступа пока нет. Нажмите «Попробовать» или выберите тариф.",
                              parse_mode=ParseMode.HTML, reply_markup=kb_plans(message.from_user.id)); return
     nodes = ordered_nodes(message.from_user.id)
     rows = {r.get("name"): r for r in await rank_nodes()}
@@ -587,68 +588,68 @@ async def cmd_connect(message):
     ms = rows.get(n.get("name"), {}).get("ms")
     sub = sub_url(u["uuid"])
     await message.answer(
-        f"<b>ÐÐ¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ð² Ð¾Ð´Ð½Ð¾ ÐºÐ°ÑÐ°Ð½Ð¸Ðµ</b>\n\n"
-        f"ÐÐ°ÑÑÑÑÑ: <b>{html.escape(str(n.get('name')))}</b>{(' â ' + str(ms) + ' Ð¼Ñ') if ms else ''}\n\n"
+        f"<b>Подключение в одно касание</b>\n\n"
+        f"Маршрут: <b>{html.escape(str(n.get('name')))}</b>{(' — ' + str(ms) + ' мс') if ms else ''}\n\n"
         f"<code>{html.escape(link)}</code>\n\n"
-        "ÐÑÐ»Ð¸ Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ ÐµÑÑÑ Â«ÐÐ¼Ð¿Ð¾ÑÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸ Ð¸Ð· ÑÑÑÐ»ÐºÐ¸Â» â Ð¸ÑÐ¿Ð¾Ð»ÑÐ·ÑÐ¹ÑÐµ ÐµÑ, Ð² Ð½ÐµÐ¹ Ð²ÑÐµ Ð¼Ð°ÑÑÑÑÑÑ:\n"
+        "Если в клиенте есть «Импорт подписки из ссылки» — используйте её, в ней все маршруты:\n"
         f"<code>{html.escape(sub)}</code>\n\n"
-        "<b>ÐÐµÑÐµÐ´ Ð²ÐºÐ»ÑÑÐµÐ½Ð¸ÐµÐ¼ Ð²ÑÐºÐ»ÑÑÐ¸ÑÐµ ProtonVPN Ð¸ Ð´ÑÑÐ³Ð¸Ðµ VPN</b> â Ð¸Ð½Ð°ÑÐµ ÑÑÐ°ÑÐ¸Ðº Ð¿Ð¾Ð¹Ð´ÑÑ Ð¼Ð¸Ð¼Ð¾.",
+        "<b>Перед включением выключите ProtonVPN и другие VPN</b> — иначе трафик пойдёт мимо.",
         parse_mode=ParseMode.HTML, disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="ð ÐÑÐºÑÑÑÑ Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub}")],
+            [InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub}")],
         ]))
 
 
 @router.message(Command("device"))
 async def cmd_device(message):
-    """ÐÑÐ¸Ð²ÑÐ·Ð°ÑÑ Ð½Ð°Ñ Android-ÐºÐ»Ð¸ÐµÐ½Ñ Ðº Ð°ÐºÐºÐ°ÑÐ½ÑÑ Ð¾Ð´Ð½Ð¸Ð¼ Ð½Ð°Ð¶Ð°ÑÐ¸ÐµÐ¼."""
+    """Привязать наш Android-клиент к аккаунту одним нажатием."""
     tok = device_token(message.from_user.id)
     cfg_url = f"https://{SUB_HOST}/api/client-config?device={tok}"
     await message.answer(
-        "<b>ÐÐ°Ñ ÐºÐ»Ð¸ÐµÐ½Ñ Ð´Ð»Ñ Android</b>\n\n"
-        "Ð£ÑÑÐ°Ð½Ð¾Ð²Ð¸ÑÐµ APK, Ð·Ð°ÑÐµÐ¼ Ð½Ð°Ð¶Ð¼Ð¸ÑÐµ Â«ÐÑÐºÑÑÑÑ Ð¸ Ð¿ÑÐ¸Ð²ÑÐ·Ð°ÑÑÂ». ÐÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ Ð¿Ð¾Ð»ÑÑÐ¸Ñ ÐºÐ¾Ð½ÑÐ¸Ð³ÑÑÐ°ÑÐ¸Ñ, "
-        "ÑÐ°Ð¼Ð¾ Ð¿ÑÐ¾Ð²ÐµÑÐ¸Ñ Ð¼Ð°ÑÑÑÑÑÑ Ð¸ Ð²ÑÐ±ÐµÑÐµÑ ÑÐ°Ð±Ð¾ÑÐ¸Ð¹.\n\n"
-        f"Ð ÐµÐ·ÐµÑÐ²Ð½Ð°Ñ ÑÑÑÐ»ÐºÐ° ÐºÐ¾Ð½ÑÐ¸Ð³ÑÑÐ°ÑÐ¸Ð¸:\n<code>{cfg_url}</code>",
+        "<b>Наш клиент для Android</b>\n\n"
+        "Установите APK, затем нажмите «Открыть и привязать». Приложение получит конфигурацию, "
+        "само проверит маршруты и выберет рабочий.\n\n"
+        f"Резервная ссылка конфигурации:\n<code>{cfg_url}</code>",
         parse_mode=ParseMode.HTML, disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="ð¥ Ð¡ÐºÐ°ÑÐ°ÑÑ APK", url=f"https://{SUB_HOST}/download")],
-            [InlineKeyboardButton(text="ð¡ ÐÑÐºÑÑÑÑ Ð¸ Ð¿ÑÐ¸Ð²ÑÐ·Ð°ÑÑ", url=f"https://{SUB_HOST}/open-app?device={tok}")],
-            [InlineKeyboardButton(text="ð ÐÑÑÐ³Ð¸Ðµ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð°", url=f"https://{SUB_HOST}/open-client?uid={message.from_user.id}")],
+            [InlineKeyboardButton(text="📥 Скачать APK", url=f"https://{SUB_HOST}/download")],
+            [InlineKeyboardButton(text="🛡 Открыть и привязать", url=f"https://{SUB_HOST}/open-app?device={tok}")],
+            [InlineKeyboardButton(text="🌐 Другие устройства", url=f"https://{SUB_HOST}/open-client?uid={message.from_user.id}")],
         ]))
 
 @router.message(Command("payments"))
 async def cmd_payments(message, bot: Bot):
-    """ÐÐ´Ð¼Ð¸Ð½-ÑÐ²Ð¾Ð´ÐºÐ° Ð¿Ð¾ Ð¾Ð¿Ð»Ð°ÑÐ°Ð¼ Ð¸ ÐºÐ»Ð¸ÐµÐ½ÑÐ°Ð¼."""
+    """Админ-сводка по оплатам и клиентам."""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     with db() as c:
         paid = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='paid'").fetchone()
         ref = c.execute("SELECT COUNT(*) n, COALESCE(SUM(stars),0) s FROM payments WHERE status='refunded'").fetchone()
         usr = c.execute("SELECT COUNT(*) n FROM users").fetchone()
         act = c.execute("SELECT COUNT(*) n FROM users WHERE sub_until>?", (int(time.time()),)).fetchone()
     await message.answer(
-        "ÐÐ¿Ð»Ð°ÑÑ: <b>{}</b> Ð½Ð° <b>{}</b> â­\nÐÐ¾Ð·Ð²ÑÐ°ÑÑ: {} Ð½Ð° {} â­\nÐÐ¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»ÐµÐ¹: {} (Ñ Ð°ÐºÑÐ¸Ð²Ð½Ð¾Ð¹ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¾Ð¹: {})"
+        "Оплаты: <b>{}</b> на <b>{}</b> ⭐\nВозвраты: {} на {} ⭐\nПользователей: {} (с активной подпиской: {})"
         .format(paid["n"], paid["s"], ref["n"], ref["s"], usr["n"], act["n"]),
         parse_mode=ParseMode.HTML)
 
 @router.message(Command("boost"))
 async def cmd_boost(message, bot: Bot):
-    """Ð ÐµÐ¶Ð¸Ð¼ ÑÑÐ°Ð±Ð¸Ð»ÑÐ½Ð¾Ð³Ð¾ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ: ÐºÐ¾ÑÐ¾ÑÐºÐ°Ñ Ð¸Ð½ÑÑÑÑÐºÑÐ¸Ñ + ÑÐ¾ÑÑÐ¾ÑÐ½Ð¸Ðµ Ð¼Ð°ÑÑÑÑÑÐ¾Ð²."""
+    """Режим стабильного подключения: короткая инструкция + состояние маршрутов."""
     rows = await rank_nodes()
     alive = [r for r in rows if r.get("ms") is not None]
     if alive:
-        head = "ÐÐ»Ð¸Ð¶Ð°Ð¹ÑÐ¸Ð¹ Ð¼Ð°ÑÑÑÑÑ: <b>{}</b> â {} Ð¼Ñ".format(html.escape(alive[0]["name"]), alive[0]["ms"])
+        head = "Ближайший маршрут: <b>{}</b> — {} мс".format(html.escape(alive[0]["name"]), alive[0]["ms"])
         if len(alive) > 1:
-            head += "\nÐ ÐµÐ·ÐµÑÐ²: <b>{}</b> â {} Ð¼Ñ".format(html.escape(alive[1]["name"]), alive[1]["ms"])
+            head += "\nРезерв: <b>{}</b> — {} мс".format(html.escape(alive[1]["name"]), alive[1]["ms"])
     else:
-        head = "ÐÐ°ÑÑÑÑÑÑ Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð¾ Ð½Ðµ Ð¾ÑÐ²ÐµÑÐ°ÑÑ Ð½Ð° Ð·Ð°Ð¼ÐµÑ â ÑÑÐ¾ Ð½Ðµ Ð·Ð½Ð°ÑÐ¸Ñ, ÑÑÐ¾ ÑÐµÑÐ²Ð¸Ñ ÑÐ¿Ð°Ð»."
+        head = "Маршруты временно не отвечают на замер — это не значит, что сервис упал."
     await message.answer(
-        "<b>Ð¡ÑÐ°Ð±Ð¸Ð»ÑÐ½Ð¾Ðµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ</b>\n\n"
-        "1. ÐÐ¾Ð±Ð°Ð²ÑÑÐµ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ Ð² VPN-ÐºÐ»Ð¸ÐµÐ½Ñ (Ð¾Ð´Ð¸Ð½ ÑÐ°Ð·).\n"
-        "2. ÐÑÐ¸ Ð¿Ð»Ð¾ÑÐ¾Ð¹ Ð¼Ð¾Ð±Ð¸Ð»ÑÐ½Ð¾Ð¹ ÑÐµÑÐ¸ ÑÐ½Ð°ÑÐ°Ð»Ð° Ð²ÐºÐ»ÑÑÐ¸ÑÐµ VPN-ÐºÐ»Ð¸ÐµÐ½Ñ.\n"
-        "3. ÐÐ¾Ð¶Ð´Ð¸ÑÐµÑÑ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ Ð¸ ÑÐ¾Ð»ÑÐºÐ¾ Ð¿Ð¾ÑÐ¾Ð¼ Ð¾ÑÐºÑÑÐ²Ð°Ð¹ÑÐµ Telegram.\n\n"
+        "<b>Стабильное подключение</b>\n\n"
+        "1. Добавьте подписку в VPN-клиент (один раз).\n"
+        "2. При плохой мобильной сети сначала включите VPN-клиент.\n"
+        "3. Дождитесь подключения и только потом открывайте Telegram.\n\n"
         + head +
-        "\n\nÐÑÐ»Ð¸ Telegram Ð½Ðµ Ð¾ÑÐºÑÑÐ²Ð°ÐµÑÑÑ â Ð¸Ð¼Ð¿Ð¾ÑÑÐ¸ÑÑÐ¹ÑÐµ ÐºÐ¾Ð½ÑÐ¸Ð³ Ð¿Ð¾ Ð¿ÑÑÐ¼Ð¾Ð¹ HTTPS-ÑÑÑÐ»ÐºÐµ:\n<code>{}</code>"
+        "\n\nЕсли Telegram не открывается — импортируйте конфиг по прямой HTTPS-ссылке:\n<code>{}</code>"
         .format(sub_url(get_user(message.from_user.id)["uuid"])),
         parse_mode=ParseMode.HTML)
 
@@ -658,68 +659,68 @@ async def cmd_node(message, command: CommandObject):
     names = [n.get("name") for n in _load_nodes()]
     if not arg:
         rows = await rank_nodes()
-        lines = [f"{i}. {html.escape(r['name'])} â {r['ms'] if r['ms'] is not None else 'â'} Ð¼Ñ"
+        lines = [f"{i}. {html.escape(r['name'])} — {r['ms'] if r['ms'] is not None else '—'} мс"
                  for i, r in enumerate(rows, 1)]
-        await message.answer("ÐÐ¾ÑÑÑÐ¿Ð½ÑÐµ ÑÐµÑÐ²ÐµÑÑ:\n" + "\n".join(lines) +
-                             "\n\nÐÑÐ±ÑÐ°ÑÑ: /node <Ð¸Ð¼Ñ>", parse_mode=ParseMode.HTML); return
+        await message.answer("Доступные серверы:\n" + "\n".join(lines) +
+                             "\n\nВыбрать: /node <имя>", parse_mode=ParseMode.HTML); return
     match = next((n for n in names if n.lower() == arg.lower() or n.lower().startswith(arg.lower())), None)
     if not match:
-        await message.answer("Ð¢Ð°ÐºÐ¾Ð³Ð¾ ÑÐµÑÐ²ÐµÑÐ° Ð½ÐµÑ. ÐÐ¾ÑÑÑÐ¿Ð½ÑÐµ: " + ", ".join(names)); return
+        await message.answer("Такого сервера нет. Доступные: " + ", ".join(names)); return
     set_user(message.from_user.id, node_pref=match)
     u = get_user(message.from_user.id)
-    await message.answer("ÐÐ¾ÑÐ¾Ð²Ð¾, Ð¿ÐµÑÐ²ÑÐ¼ Ð² Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐµ ÑÐµÐ¿ÐµÑÑ: <b>" + html.escape(match) + "</b>\n\n"
-                         "ÐÐ±Ð½Ð¾Ð²Ð¸ÑÐµ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ, ÑÑÐ¾Ð±Ñ ÑÑÐ°Ð±Ð¾ÑÐ°Ð»Ð¾.",
+    await message.answer("Готово, первым в подписке теперь: <b>" + html.escape(match) + "</b>\n\n"
+                         "Обновите подписку в клиенте, чтобы сработало.",
                          parse_mode=ParseMode.HTML)
 
 @router.callback_query(F.data == "trial")
 async def cb_trial(call):
     until = start_trial(call.from_user.id)
     if not until:
-        await call.answer("Ð¢ÑÐ¸Ð°Ð» ÑÐ¶Ðµ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½.", show_alert=True); return
+        await call.answer("Триал уже использован.", show_alert=True); return
     u = get_user(call.from_user.id)
-    await call.answer("Ð¢ÑÐ¸Ð°Ð» Ð°ÐºÑÐ¸Ð²Ð¸ÑÐ¾Ð²Ð°Ð½", show_alert=True)
+    await call.answer("Триал активирован", show_alert=True)
     if not await provision(call.from_user.id):
-        await call.message.answer("â ï¸ ÐÐµ ÑÐ´Ð°Ð»Ð¾ÑÑ Ð·Ð°Ð²ÐµÑÑÐ¸ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ð½Ð° ÑÐµÑÐ²ÐµÑÐµ â Ð¿Ð¾Ð¿ÑÐ¾Ð±ÑÐ¹ÑÐµ ÐµÑÑ ÑÐ°Ð· ÑÐµÑÐµÐ· Ð¼Ð¸Ð½ÑÑÑ "
-                                  "Ð¸Ð»Ð¸ Ð½Ð°Ð¿Ð¸ÑÐ¸ÑÐµ Ð² /support.")
-    # Ð¢ÑÐ¸Ð°Ð»ÑÐ½Ð°Ñ Ð²Ð¾ÑÐ¾Ð½ÐºÐ°: ÑÑÐ°Ð·Ñ Ð¿Ð¾ÐºÐ°Ð·ÑÐ²Ð°ÐµÐ¼ ÑÐ°ÑÐ¸ÑÑ. Ð Ð°Ð½ÑÑÐµ Ð¿Ð¾ÑÐ»Ðµ ÑÑÐ¸Ð°Ð»Ð° ÐºÐ½Ð¾Ð¿Ð¾Ðº
-    # Ð¿Ð¾ÐºÑÐ¿ÐºÐ¸ Ð½Ðµ Ð±ÑÐ»Ð¾ Ð²Ð¾Ð¾Ð±ÑÐµ â ÑÐ°Ð³ Ðº Ð¾Ð¿Ð»Ð°ÑÐµ ÑÐµÑÑÐ»ÑÑ, Ð¾ÑÑÑÐ´Ð° 0 Ð¾Ð¿Ð»Ð°Ñ.
+        await call.message.answer("⚠️ Не удалось завести подключение на сервере — попробуйте ещё раз через минуту "
+                                  "или напишите в /support.")
+    # Триальная воронка: сразу показываем тарифы. Раньше после триала кнопок
+    # покупки не было вообще — шаг к оплате терялся, отсюда 0 оплат.
     plan_kb = []
     for k, (stars, days, name) in PLANS.items():
-        plan_kb.append([InlineKeyboardButton(text=f"{name} â {stars} â­", callback_data=f"pay:{k}")])
+        plan_kb.append([InlineKeyboardButton(text=f"{name} — {stars} ⭐", callback_data=f"pay:{k}")])
     plan_kb.append([
-        InlineKeyboardButton(text="ð ÐÑÐºÑÑÑÑ Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}"),
-        InlineKeyboardButton(text="â¡ ÐÑÐ¾Ð²ÐµÑÐ¸ÑÑ ÑÐºÐ¾ÑÐ¾ÑÑÑ", callback_data="speed"),
+        InlineKeyboardButton(text="🚀 Открыть в клиенте", url=f"https://{SUB_HOST}/open-client?uid={u['uuid']}&url={sub_url(u['uuid'])}"),
+        InlineKeyboardButton(text="⚡ Проверить скорость", callback_data="speed"),
     ])
     plan_kb.append([
-        InlineKeyboardButton(text="ð ÐÐ½ÑÑÑÑÐºÑÐ¸Ñ (Ð±ÐµÐ· Telegram)", url=f"https://{SUB_HOST}/?uid={u['uuid']}"),
-        InlineKeyboardButton(text="ð ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°", callback_data="support"),
+        InlineKeyboardButton(text="📖 Инструкция (без Telegram)", url=f"https://{SUB_HOST}/?uid={u['uuid']}"),
+        InlineKeyboardButton(text="🛟 Поддержка", callback_data="support"),
     ])
     await call.message.answer(
-        "<b>ÐÐ¾ÑÐ¾Ð²Ð¾ â Ð´Ð¾ÑÑÑÐ¿ Ð°ÐºÑÐ¸Ð²Ð¸ÑÐ¾Ð²Ð°Ð½</b>\n"
-        "ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ°:\n<code>" + sub_url(u["uuid"]) + "</code>\n\n"
-        f"ÐÑÐ¾Ð±Ð½ÑÐ¹ Ð¿ÐµÑÐ¸Ð¾Ð´: {TRIAL_HOURS} Ñ ({TRIAL_GB} ÐÐ).\n\n"
-        "<b>Android</b> â Happ Ð¸Ð»Ð¸ v2rayNG: Â«ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ¸Â» â Â«+Â» â Ð²ÑÑÐ°Ð²Ð¸ÑÑ ÑÑÑÐ»ÐºÑ\n"
-        "<b>iOS</b> â Streisand: Ð´Ð¾Ð±Ð°Ð²Ð¸ÑÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ\n"
-        "<b>Windows/Mac</b> â NekoBox / ClashMeta: Â«ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ¸Â»\n\n"
-        "Ð¢ÑÐ¸Ð°Ð» Ð·Ð°ÐºÐ¾Ð½ÑÐ¸ÑÑÑ â Ð´Ð¾ÑÑÑÐ¿ Ð¿ÑÐ¾Ð¿Ð°Ð´ÑÑ. ÐÑÐ¾Ð´Ð»Ð¸ÑÑ Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿ÑÑÐ¼Ð¾ Ð·Ð´ÐµÑÑ:",
+        "<b>Готово — доступ активирован</b>\n"
+        "Подписка:\n<code>" + sub_url(u["uuid"]) + "</code>\n\n"
+        f"Пробный период: {TRIAL_HOURS} ч ({TRIAL_GB} ГБ).\n\n"
+        "<b>Android</b> — Happ или v2rayNG: «Подписки» → «+» → вставить ссылку\n"
+        "<b>iOS</b> — Streisand: добавить подписку\n"
+        "<b>Windows/Mac</b> — NekoBox / ClashMeta: «Подписки»\n\n"
+        "Триал закончится — доступ пропадёт. Продлить можно прямо здесь:",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=plan_kb))
 
 @router.callback_query(F.data == "speed")
 async def cb_speed(call):
-    await call.answer("ÐÐ°Ð¼ÐµÑÑÑâ¦")
+    await call.answer("Замеряю…")
     rows = await rank_nodes()
     lines = []
     for i, r in enumerate(rows, 1):
-        mark = "ð" if i == 1 else " "
-        val = f"{r['ms']} Ð¼Ñ" if r["ms"] is not None else "Ð½ÐµÑ Ð¾ÑÐ²ÐµÑÐ°"
-        lines.append(f"{mark} {i}. <b>{html.escape(r['name'])}</b> â {val}")
+        mark = "🏅" if i == 1 else " "
+        val = f"{r['ms']} мс" if r["ms"] is not None else "нет ответа"
+        lines.append(f"{mark} {i}. <b>{html.escape(r['name'])}</b> — {val}")
     best = rows[0]["name"] if rows else ""
     u = get_user(call.from_user.id)
     await call.message.answer(
-        "Ð¡ÐºÐ¾ÑÐ¾ÑÑÑ Ð´Ð¾ ÑÐµÑÐ²ÐµÑÐ¾Ð²:\n" + "\n".join(lines) +
-        f"\n\nÐÑÑÑÑÐµÐµ Ð¾ÑÐ²ÐµÑÐ°ÐµÑ <b>{html.escape(best)}</b> â Ð¾Ð½ ÑÐ¶Ðµ Ð¿ÐµÑÐ²ÑÐ¹ Ð² Ð²Ð°ÑÐµÐ¹ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐµ."
-        f"\n\nÐÑÐºÑÑÑÑ Ð¿Ð¾Ð´ÑÐ¾Ð±Ð½Ð¾ÑÑÐ¸: https://{SUB_HOST}/?uid={u['uuid']}",
+        "Скорость до серверов:\n" + "\n".join(lines) +
+        f"\n\nБыстрее отвечает <b>{html.escape(best)}</b> — он уже первый в вашей подписке."
+        f"\n\nОткрыть подробности: https://{SUB_HOST}/?uid={u['uuid']}",
         parse_mode=ParseMode.HTML)
 
 @router.callback_query(F.data.startswith("pay:"))
@@ -729,8 +730,8 @@ async def cb_pay(call, bot: Bot):
     stars, days, name = PLANS[plan]
     uid = call.from_user.id
     now = int(time.time())
-    # ÐÐ°ÑÐ¸ÑÐ° Ð¾Ñ Ð´Ð²Ð¾Ð¹Ð½Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÑ: ÐµÑÐ»Ð¸ Ð¿Ð¾ ÑÑÐ¾Ð¼Ñ ÑÐ°ÑÐ¸ÑÑ ÑÐ¶Ðµ Ð¿Ð»Ð°ÑÐ¸Ð»Ð¸ Ð² Ð¿Ð¾ÑÐ»ÐµÐ´Ð½Ð¸Ðµ 30 Ð¼Ð¸Ð½ÑÑ â
-    # Ð½Ðµ Ð²ÑÑÑÐ°Ð²Ð»ÑÐµÐ¼ Ð½Ð¾Ð²ÑÐ¹ ÑÑÑÑ, Ð° Ð¿Ð¾ÐºÐ°Ð·ÑÐ²Ð°ÐµÐ¼ ÑÐ¶Ðµ Ð´ÐµÐ¹ÑÑÐ²ÑÑÑÐ¸Ð¹ Ð´Ð¾ÑÑÑÐ¿.
+    # Защита от двойной оплаты: если по этому тарифу уже платили в последние 30 минут —
+    # не выставляем новый счёт, а показываем уже действующий доступ.
     with db() as c:
         recent = c.execute(
             "SELECT ts FROM payments WHERE uid=? AND plan=? AND status='paid' AND ts>?",
@@ -740,17 +741,17 @@ async def cb_pay(call, bot: Bot):
             (uid, plan, now - 600)).fetchone()
     if recent:
         u = get_user(uid)
-        await call.answer("Ð£Ð¶Ðµ Ð¾Ð¿Ð»Ð°ÑÐµÐ½Ð¾", show_alert=True)
+        await call.answer("Уже оплачено", show_alert=True)
         await call.message.answer(
-            "Ð­ÑÐ¾Ñ ÑÐ°ÑÐ¸Ñ ÑÐ¶Ðµ Ð¾Ð¿Ð»Ð°ÑÐµÐ½ â Ð²ÑÐ¾ÑÐ¾Ð¹ ÑÑÑÑ Ð²ÑÑÑÐ°Ð²Ð»ÑÑÑ Ð½Ðµ Ð±ÑÐ´Ñ, ÑÑÐ¾Ð±Ñ Ð½Ðµ Ð±ÑÐ»Ð¾ Ð´Ð²Ð¾Ð¹Ð½Ð¾Ð³Ð¾ ÑÐ¿Ð¸ÑÐ°Ð½Ð¸Ñ.\n\n"
-            "ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ°:\n<code>{}</code>".format(sub_url(u["uuid"])),
+            "Этот тариф уже оплачен — второй счёт выставлять не буду, чтобы не было двойного списания.\n\n"
+            "Подписка:\n<code>{}</code>".format(sub_url(u["uuid"])),
             parse_mode=ParseMode.HTML)
         return
     if pending:
-        await call.answer("Ð¡ÑÑÑ ÑÐ¶Ðµ Ð²ÑÑÑÐ°Ð²Ð»ÐµÐ½", show_alert=True)
+        await call.answer("Счёт уже выставлен", show_alert=True)
         await call.message.answer(
-            "Ð¡ÑÑÑ Ð½Ð° ÑÑÐ¾Ñ ÑÐ°ÑÐ¸Ñ ÑÐ¶Ðµ Ð²ÑÑÑÐ°Ð²Ð»ÐµÐ½ Ð¸ Ð¶Ð´ÑÑ Ð¾Ð¿Ð»Ð°ÑÑ. ÐÑÐ¾Ð²ÐµÑÑÑÐµ ÑÐ¾Ð¾Ð±ÑÐµÐ½Ð¸Ñ Ñ Ð¾Ð¿Ð»Ð°ÑÐ¾Ð¹ â "
-            "Ð¿Ð¾Ð²ÑÐ¾ÑÐ½ÑÐ¹ ÑÑÑÑ ÑÐ¾Ð·Ð´Ð°Ð²Ð°ÑÑ Ð½Ðµ Ð±ÑÐ´Ñ, ÑÑÐ¾Ð±Ñ Ð½Ðµ Ð±ÑÐ»Ð¾ Ð´Ð²Ð¾Ð¹Ð½Ð¾Ð³Ð¾ ÑÐ¿Ð¸ÑÐ°Ð½Ð¸Ñ.")
+            "Счёт на этот тариф уже выставлен и ждёт оплаты. Проверьте сообщения с оплатой — "
+            "повторный счёт создавать не буду, чтобы не было двойного списания.")
         return
     await call.answer()
     await send_plan_invoice(call.from_user.id, plan, call.message, bot)
@@ -769,7 +770,7 @@ async def on_pay(message, bot: Bot):
     stars, days, name = PLANS[plan]
     uid = message.from_user.id
     charge = sp.telegram_payment_charge_id
-    # Ð¸Ð´ÐµÐ¼Ð¿Ð¾ÑÐµÐ½ÑÐ½Ð¾ÑÑÑ: Ð¿Ð¾Ð²ÑÐ¾ÑÐ½ÑÐ¹ successful_payment Ð½Ðµ Ð´Ð¾Ð»Ð¶ÐµÐ½ Ð½Ð°ÑÐ¸ÑÐ»ÑÑÑ Ð´Ð½Ð¸ Ð´Ð²Ð°Ð¶Ð´Ñ
+    # идемпотентность: повторный successful_payment не должен начислять дни дважды
     with db() as c:
         row = c.execute("SELECT id FROM payments WHERE charge_id=? AND status='paid'", (charge,)).fetchone()
     if row:
@@ -777,7 +778,7 @@ async def on_pay(message, bot: Bot):
         log.info("payment %s already recorded, skip grant", charge)
         until0 = grant_days(uid, 0)
         await message.answer(
-            "ÐÐ¿Ð»Ð°ÑÐ° ÑÐ¶Ðµ Ð·Ð°ÑÐ¸ÑÐ»ÐµÐ½Ð°. ÐÐ¾ÑÑÑÐ¿ Ð´Ð¾ <b>%s</b>.\n\nÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ°:\n<code>%s</code>"
+            "Оплата уже зачислена. Доступ до <b>%s</b>.\n\nПодписка:\n<code>%s</code>"
             % (time.strftime('%d.%m.%Y', time.localtime(until0)), sub_url(u0['uuid'])),
             parse_mode=ParseMode.HTML)
         return
@@ -796,53 +797,53 @@ async def on_pay(message, bot: Bot):
             inv = int(u["ref"])
             with db() as c:
                 c.execute("UPDATE users SET invited=invited+1 WHERE uid=?", (inv,))
-            # Ð±Ð¾Ð½ÑÑ Ð¿ÑÐ¸Ð³Ð»Ð°ÑÐ¸Ð²ÑÐµÐ¼Ñ: 3 Ð¿ÑÐ¸Ð³Ð»Ð°ÑÑÐ½Ð½ÑÑ = +7 Ð´Ð½ÐµÐ¹
+            # бонус пригласившему: 3 приглашённых = +7 дней
             with db() as c:
                 row = c.execute("SELECT invited FROM users WHERE uid=?", (inv,)).fetchone()
             if row and row["invited"] % 3 == 0:
                 grant_days(inv, 7)
-                await bot.send_message(inv, "ÐÐ¾Ð½ÑÑ: 3 Ð¿ÑÐ¸Ð³Ð»Ð°ÑÑÐ½Ð½ÑÑ â +7 Ð´Ð½ÐµÐ¹ Ð´Ð¾ÑÑÑÐ¿Ð° ð")
+                await bot.send_message(inv, "Бонус: 3 приглашённых — +7 дней доступа 🎁")
         except Exception as e:
             log.warning("ref bonus failed: %s", e)
     await message.answer(
-        f"ÐÐ¿Ð»Ð°ÑÐµÐ½Ð¾! ÐÐ¾ÑÑÑÐ¿ Ð´Ð¾ <b>{time.strftime('%d.%m.%Y', time.localtime(until))}</b>.\n\n"
-        f"ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ°:\n<code>{sub_url(u['uuid'])}</code>",
+        f"Оплачено! Доступ до <b>{time.strftime('%d.%m.%Y', time.localtime(until))}</b>.\n\n"
+        f"Подписка:\n<code>{sub_url(u['uuid'])}</code>",
         parse_mode=ParseMode.HTML)
 
 @router.message(Command("paylist"))
 async def cmd_paylist(message):
-    """ÐÐ´Ð¼Ð¸Ð½: Ð·Ð°ÐºÐ°Ð·Ñ Ð² ÑÑÐ±Ð»ÑÑ â ÑÐ²ÐµÐ¶Ð¸Ðµ ÑÐ²ÐµÑÑÑ."""
+    """Админ: заказы в рублях — свежие сверху."""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     with db() as c:
         rows = c.execute(
             "SELECT id, uid, plan, amount, days, status, created FROM pay_orders "
             "ORDER BY created DESC LIMIT 20").fetchall()
     if not rows:
-        await message.answer("ÐÐ°ÐºÐ°Ð·Ð¾Ð² Ð¿Ð¾ÐºÐ° Ð½ÐµÑ."); return
-    lines = ["<b>ÐÐ°ÐºÐ°Ð·Ñ Ð² ÑÑÐ±Ð»ÑÑ</b>"]
+        await message.answer("Заказов пока нет."); return
+    lines = ["<b>Заказы в рублях</b>"]
     for r in rows:
-        st = {"created": "Ð¾Ð¶Ð¸Ð´Ð°ÐµÑ Ð¾Ð¿Ð»Ð°ÑÑ", "pending": "Ð¾Ð¶Ð¸Ð´Ð°ÐµÑ Ð¾Ð¿Ð»Ð°ÑÑ",
-              "paid": "Ð¾Ð¿Ð»Ð°ÑÐµÐ½"}.get(r["status"], r["status"])
-        lines.append("â¢ %s Â· %s â½ Â· %s Ð´Ð½ Â· <code>%s</code> Â· %s" % (
+        st = {"created": "ожидает оплаты", "pending": "ожидает оплаты",
+              "paid": "оплачен"}.get(r["status"], r["status"])
+        lines.append("• %s · %s ₽ · %s дн · <code>%s</code> · %s" % (
             r["id"], r["amount"], r["days"], r["uid"], st))
-    lines.append("\nÐÐ¾Ð´ÑÐ²ÐµÑÐ´Ð¸ÑÑ: <code>/payok ord_x</code>")
+    lines.append("\nПодтвердить: <code>/payok ord_x</code>")
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("payok"))
 async def cmd_payok(message):
-    """ÐÐ´Ð¼Ð¸Ð½: Ð¿Ð¾Ð´ÑÐ²ÐµÑÐ´Ð¸ÑÑ Ð¾Ð¿Ð»Ð°ÑÑ ÑÑÐ±Ð»ÑÐ¼Ð¸ Ð²ÑÑÑÐ½ÑÑ Ð¸ Ð²ÑÐ´Ð°ÑÑ Ð´Ð¾ÑÑÑÐ¿."""
+    """Админ: подтвердить оплату рублями вручную и выдать доступ."""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     parts = (message.text or "").split()
     if len(parts) < 2:
-        await message.answer("Ð¤Ð¾ÑÐ¼Ð°Ñ: /payok <order_id>"); return
+        await message.answer("Формат: /payok <order_id>"); return
     oid = parts[1].strip()
     with db() as c:
         ok, msg, row = ruble_pay.confirm_order(c, oid, "manual")
         if not ok:
-            await message.answer("ÐÐ°ÐºÐ°Ð· Ð½Ðµ Ð½Ð°Ð¹Ð´ÐµÐ½."); return
+            await message.answer("Заказ не найден."); return
         uid = row["uid"]; days = row["days"]
         until = grant_days(uid, days)
         try:
@@ -853,24 +854,24 @@ async def cmd_payok(message):
     if b is not None:
         try:
             await b.send_message(uid,
-                "â <b>ÐÐ¿Ð»Ð°ÑÐ° Ð¿Ð¾Ð»ÑÑÐµÐ½Ð°</b>\n\nÐ¢Ð°ÑÐ¸Ñ: %s Ð´Ð½ÐµÐ¹. ÐÐ¾ÑÑÑÐ¿ Ð´Ð¾: %s\n\n"
-                "ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¸ ÐºÐ¾Ð½ÑÐ¸Ð³Ð¸:\n<code>%s</code>" % (
+                "✅ <b>Оплата получена</b>\n\nТариф: %s дней. Доступ до: %s\n\n"
+                "Подписка и конфиги:\n<code>%s</code>" % (
                     days, time.strftime("%d.%m.%Y", time.localtime(until)), sub_url(get_user(uid)["uuid"])),
                 parse_mode=ParseMode.HTML)
         except Exception as e:
             log.warning("payok notify failed uid=%s: %s", uid, e)
-    await message.answer("ÐÐ¿Ð»Ð°ÑÐ° Ð¿Ð¾Ð´ÑÐ²ÐµÑÐ¶Ð´ÐµÐ½Ð°, Ð´Ð¾ÑÑÑÐ¿ Ð²ÑÐ´Ð°Ð½.")
+    await message.answer("Оплата подтверждена, доступ выдан.")
 
 
 @router.message(Command("promogen"))
 async def cmd_promogen(message):
-    """ÐÐ´Ð¼Ð¸Ð½: ÑÐ³ÐµÐ½ÐµÑÐ¸ÑÐ¾Ð²Ð°ÑÑ Ð¿ÑÐ¾Ð¼Ð¾ÐºÐ¾Ð´Ñ. /promogen <ÑÐ¸Ð¿> <ÐºÐ¾Ð»Ð¸ÑÐµÑÑÐ²Ð¾> [ÑÑÐ¾Ðº_Ð¶Ð¸Ð·Ð½Ð¸_Ñ]"""
+    """Админ: сгенерировать промокоды. /promogen <тип> <количество> [срок_жизни_ч]"""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     parts = (message.text or "").split()
     ptype = parts[1] if len(parts) > 1 else "d7"
     if ptype not in promo_codes.PROMO_TYPES:
-        await message.answer("Ð¢Ð¸Ð¿Ñ: " + ", ".join(promo_codes.PROMO_TYPES.keys())); return
+        await message.answer("Типы: " + ", ".join(promo_codes.PROMO_TYPES.keys())); return
     cnt = int(parts[2]) if len(parts) > 2 else 1
     cnt = max(1, min(cnt, 50))
     ttl = int(parts[3]) if len(parts) > 3 else 0
@@ -881,56 +882,56 @@ async def cmd_promogen(message):
             code, _id = promo_codes.make_promo(c, ptype=ptype, total=total, expires_in=ttl)
             made.append(code)
     await message.answer(
-        "<b>ÐÑÐ¾Ð¼Ð¾ÐºÐ¾Ð´Ñ Ð³Ð¾ÑÐ¾Ð²Ñ</b>\n\n" + "\n".join(made) +
-        f"\n\nÐ¢Ð¸Ð¿: {label}. ÐÑÐ¸Ð¼ÐµÐ½ÐµÐ½Ð¸Ð¹ Ð½Ð° ÐºÐ¾Ð´: {total}." +
-        (f" Ð¡ÑÐ¾Ðº Ð¶Ð¸Ð·Ð½Ð¸ ÐºÐ¾Ð´Ð°: {ttl} Ñ." if ttl else " ÐÐ¾Ð´ Ð±ÐµÑÑÑÐ¾ÑÐ½ÑÐ¹."),
+        "<b>Промокоды готовы</b>\n\n" + "\n".join(made) +
+        f"\n\nТип: {label}. Применений на код: {total}." +
+        (f" Срок жизни кода: {ttl} ч." if ttl else " Код бессрочный."),
         parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("promolist"))
 async def cmd_promolist(message):
-    """ÐÐ´Ð¼Ð¸Ð½: ÑÐ²Ð¾Ð´ÐºÐ° Ð¿Ð¾ Ð¿ÑÐ¾Ð¼Ð¾ÐºÐ¾Ð´Ð°Ð¼ â ÑÐºÐ¾Ð»ÑÐºÐ¾ Ð²ÑÐ´Ð°Ð½Ð¾, Ð°ÐºÑÐ¸Ð²Ð¸ÑÐ¾Ð²Ð°Ð½Ð¾."""
+    """Админ: сводка по промокодам — сколько выдано, активировано."""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     with db() as c:
         rows = c.execute(
             "SELECT ptype, COUNT(*) n, SUM(used) u, SUM(total) t FROM promo_codes "
             "GROUP BY ptype").fetchall()
         total_codes = c.execute("SELECT COUNT(*) n FROM promo_codes").fetchone()["n"]
         red = c.execute("SELECT COUNT(*) n FROM promo_used").fetchone()["n"]
-    lines = ["<b>ÐÑÐ¾Ð¼Ð¾ÐºÐ¾Ð´Ñ</b>", f"ÐÑÐµÐ³Ð¾ ÐºÐ¾Ð´Ð¾Ð²: {total_codes}. ÐÐºÑÐ¸Ð²Ð°ÑÐ¸Ð¹: {red}.", ""]
+    lines = ["<b>Промокоды</b>", f"Всего кодов: {total_codes}. Активаций: {red}.", ""]
     for r in rows:
         label = promo_codes.PROMO_TYPES.get(r["ptype"], (0, 0, r["ptype"]))[2]
-        lines.append("â¢ %s â ÐºÐ¾Ð´Ð¾Ð² %d, Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¾ %s Ð¸Ð· %s" % (label, r["n"], r["u"] or 0, r["t"] or 0))
+        lines.append("• %s — кодов %d, использовано %s из %s" % (label, r["n"], r["u"] or 0, r["t"] or 0))
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("plan"))
 async def cmd_plan(message):
-    """ÐÐ´Ð¼Ð¸Ð½: Ð¿Ð»Ð°Ð½ Ð²Ð½ÐµÑÐ½ÐµÐ³Ð¾ ÑÑÐ°ÑÐ¸ÐºÐ° â Ð¿Ð»Ð¾ÑÐ°Ð´ÐºÐ¸ Ð¸ Ð³Ð¾ÑÐ¾Ð²ÑÐµ ÑÐµÐºÑÑÑ."""
+    """Админ: план внешнего трафика — площадки и готовые тексты."""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
-    lines = ["<b>ÐÐ»Ð¾ÑÐ°Ð´ÐºÐ¸ Ð²Ð½ÐµÑÐ½ÐµÐ³Ð¾ ÑÑÐ°ÑÐ¸ÐºÐ°</b>"]
+        await message.answer("Недостаточно прав."); return
+    lines = ["<b>Площадки внешнего трафика</b>"]
     for p in external.PLATFORMS:
-        lines.append("â¢ %s (tier %d) â %s" % (p["name"], p["tier"], ", ".join(p["topics"][:3])))
-    lines.append("\n<b>Ð¨Ð°Ð±Ð»Ð¾Ð½Ñ ÑÐºÑÐ¿ÐµÑÑÐ½ÑÑ Ð¾ÑÐ²ÐµÑÐ¾Ð²</b>")
+        lines.append("• %s (tier %d) — %s" % (p["name"], p["tier"], ", ".join(p["topics"][:3])))
+    lines.append("\n<b>Шаблоны экспертных ответов</b>")
     for t in external.ANSWER_TEMPLATES:
-        lines.append("â¢ %s â %s" % (t["id"], ", ".join(t["match"][:3])))
-    lines.append("\n<b>ÐÐ¾ÑÐ¾Ð²ÑÐµ Ð¿Ð¾ÑÑÑ</b>")
+        lines.append("• %s — %s" % (t["id"], ", ".join(t["match"][:3])))
+    lines.append("\n<b>Готовые посты</b>")
     for t in external.POST_TEMPLATES:
-        lines.append("â¢ %s" % t["id"])
-    lines.append("\nÐÑÐµ ÑÐµÐºÑÑÑ Ð¿ÑÐ¾ÑÐ¾Ð´ÑÑ ÑÑÐ¾Ð¿-Ð»Ð¸ÑÑ: /plan_text <id>")
+        lines.append("• %s" % t["id"])
+    lines.append("\nВсе тексты проходят стоп-лист: /plan_text <id>")
     await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
 
 @router.message(Command("plan_text"))
 async def cmd_plan_text(message):
-    """ÐÐ´Ð¼Ð¸Ð½: Ð²ÑÐ´Ð°ÑÑ ÑÐµÐºÑÑ Ð²Ð½ÐµÑÐ½ÐµÐ³Ð¾ Ð¿Ð¾ÑÑÐ° Ð¸Ð»Ð¸ ÑÐ°Ð±Ð»Ð¾Ð½Ð° Ð¾ÑÐ²ÐµÑÐ°."""
+    """Админ: выдать текст внешнего поста или шаблона ответа."""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
-        await message.answer("Ð¤Ð¾ÑÐ¼Ð°Ñ: /plan_text <id>"); return
+        await message.answer("Формат: /plan_text <id>"); return
     key = parts[1].strip()
     text = None
     for t in external.POST_TEMPLATES:
@@ -941,97 +942,97 @@ async def cmd_plan_text(message):
             if t["id"] == key:
                 text = t["text"]; break
     if text is None:
-        await message.answer("ÐÐµ Ð½Ð°Ð¹Ð´ÐµÐ½Ð¾. Ð¡Ð¿Ð¸ÑÐ¾Ðº: /plan"); return
+        await message.answer("Не найдено. Список: /plan"); return
     ok, reason = safe_text(text)
     if not ok:
-        await message.answer("ÐÐ°Ð±Ð»Ð¾ÐºÐ¸ÑÐ¾Ð²Ð°Ð½Ð¾ ÑÑÐ¾Ð¿-Ð»Ð¸ÑÑÐ¾Ð¼: %s" % reason); return
+        await message.answer("Заблокировано стоп-листом: %s" % reason); return
     await message.answer(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
 @router.message(Command("match"))
 async def cmd_match(message):
-    """ÐÐ¾Ð´Ð¾Ð±ÑÐ°ÑÑ ÑÐ°Ð±Ð»Ð¾Ð½ ÑÐºÑÐ¿ÐµÑÑÐ½Ð¾Ð³Ð¾ Ð¾ÑÐ²ÐµÑÐ° Ð¿Ð¾Ð´ ÑÐµÐºÑÑ Ð²Ð¾Ð¿ÑÐ¾ÑÐ°."""
+    """Подобрать шаблон экспертного ответа под текст вопроса."""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
-        await message.answer("Ð¤Ð¾ÑÐ¼Ð°Ñ: /match <ÑÐµÐºÑÑ Ð²Ð¾Ð¿ÑÐ¾ÑÐ°>"); return
+        await message.answer("Формат: /match <текст вопроса>"); return
     t = external.match_template(parts[1])
     if not t:
-        await message.answer("ÐÐ¾Ð´ÑÐ¾Ð´ÑÑÐµÐ³Ð¾ ÑÐ°Ð±Ð»Ð¾Ð½Ð° Ð½ÐµÑ â Ð¾ÑÐ²ÐµÑÐ°ÐµÐ¼ Ð¿Ð¾ ÑÑÑÐµÑÑÐ²Ñ Ð±ÐµÐ· ÑÐ°Ð±Ð»Ð¾Ð½Ð°."); return
+        await message.answer("Подходящего шаблона нет — отвечаем по существу без шаблона."); return
     ok, reason = safe_text(t["text"])
     if not ok:
-        await message.answer("ÐÐ°Ð±Ð»Ð¾ÐºÐ¸ÑÐ¾Ð²Ð°Ð½Ð¾ ÑÑÐ¾Ð¿-Ð»Ð¸ÑÑÐ¾Ð¼: %s" % reason); return
+        await message.answer("Заблокировано стоп-листом: %s" % reason); return
     await message.answer(t["text"], parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
 @router.message(Command("post"))
 async def cmd_post(message):
-    """ÐÐ´Ð¼Ð¸Ð½: Ð¾Ð¿ÑÐ±Ð»Ð¸ÐºÐ¾Ð²Ð°ÑÑ ÑÐµÐºÑÑ Ð² ÐºÐ°Ð½Ð°Ð» ÑÐµÑÐ²Ð¸ÑÐ°. /post <ÑÐµÐºÑÑ>"""
+    """Админ: опубликовать текст в канал сервиса. /post <текст>"""
     if message.from_user.id != ADMIN_ID:
-        await message.answer("ÐÐµÐ´Ð¾ÑÑÐ°ÑÐ¾ÑÐ½Ð¾ Ð¿ÑÐ°Ð²."); return
+        await message.answer("Недостаточно прав."); return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
-        await message.answer("Ð¤Ð¾ÑÐ¼Ð°Ñ: /post <ÑÐµÐºÑÑ>"); return
+        await message.answer("Формат: /post <текст>"); return
     ok, reason = safe_text(parts[1])
     if not ok:
-        await message.answer(f"ÐÑÐ±Ð»Ð¸ÐºÐ°ÑÐ¸Ñ Ð·Ð°Ð±Ð»Ð¾ÐºÐ¸ÑÐ¾Ð²Ð°Ð½Ð°: {reason}.\n"
-                             "Ð¡ÑÐ¾ÑÐ¼ÑÐ»Ð¸ÑÑÐ¹ÑÐµ ÑÐµÐºÑÑ Ð±ÐµÐ· Ð·Ð°Ð¿ÑÐµÑÑÐ½Ð½ÑÑ Ð¾Ð±ÐµÑÐ°Ð½Ð¸Ð¹.")
+        await message.answer(f"Публикация заблокирована: {reason}.\n"
+                             "Сформулируйте текст без запрещённых обещаний.")
         return
     try:
         await bot.send_message(int(CHANNEL_ID), parts[1], parse_mode=ParseMode.HTML,
                                disable_web_page_preview=True)
-        await message.answer("ÐÐ¿ÑÐ±Ð»Ð¸ÐºÐ¾Ð²Ð°Ð½Ð¾ Ð² ÐºÐ°Ð½Ð°Ð»Ðµ.")
+        await message.answer("Опубликовано в канале.")
     except Exception as e:
-        await message.answer(f"ÐÐµ ÑÐ´Ð°Ð»Ð¾ÑÑ Ð¾Ð¿ÑÐ±Ð»Ð¸ÐºÐ¾Ð²Ð°ÑÑ: {e}")
+        await message.answer(f"Не удалось опубликовать: {e}")
 
 @router.message(Command("support"))
 async def cmd_support(message):
-    await message.answer(f"ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°: @{SUPPORT_USER}" if SUPPORT_USER else "ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°: Ð½Ð°Ð¿Ð¸ÑÐ¸ÑÐµ Ð² ÑÑÐ¾Ñ ÑÐ°Ñ.")
+    await message.answer(f"Поддержка: @{SUPPORT_USER}" if SUPPORT_USER else "Поддержка: напишите в этот чат.")
 
 @router.message(Command("faq"))
 async def cmd_faq(message):
     await message.answer(
-        "<b>Ð§Ð°ÑÑÑÐµ Ð²Ð¾Ð¿ÑÐ¾ÑÑ</b>\n\n"
-        "<b>ÐÐµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐ°ÐµÑÑÑ</b>\n"
-        "1) ÐÑÐ¾Ð²ÐµÑÑÑÐµ, ÑÑÐ¾ Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ Ð²ÑÐ±ÑÐ°Ð½Ð° Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ°, Ð° Ð½Ðµ ÑÑÐ°ÑÑÐ¹ ÐºÐ¾Ð½ÑÐ¸Ð³.\n"
-        "2) ÐÐµÑÐµÐºÐ»ÑÑÐ¸ÑÐµÑÑ Ð½Ð° Ð´ÑÑÐ³ÑÑ Ð½Ð¾Ð´Ñ Ð¸Ð· ÑÐ¿Ð¸ÑÐºÐ°.\n"
-        "3) ÐÐ±Ð½Ð¾Ð²Ð¸ÑÐµ ÐºÐ»Ð¸ÐµÐ½Ñ Ð´Ð¾ Ð¿Ð¾ÑÐ»ÐµÐ´Ð½ÐµÐ¹ Ð²ÐµÑÑÐ¸Ð¸.\n"
-        "4) ÐÐ°Ð¿Ð¸ÑÐ¸ÑÐµ Ð² /support â Ð¿ÑÐ¸ÑÐ»ÑÐ¼ ÑÐ°Ð±Ð¾ÑÑÑ Ð½Ð¾Ð´Ñ.\n\n"
-        "<b>Ð¡ÐºÐ¾Ð»ÑÐºÐ¾ ÑÑÐ°ÑÐ¸ÐºÐ°</b>\n"
-        "Ð¢Ð°ÑÐ¸ÑÑ Ð±ÐµÐ·Ð»Ð¸Ð¼Ð¸ÑÐ½ÑÐµ Ð² ÑÐ°Ð¼ÐºÐ°Ñ ÑÐµÑÑÐ½Ð¾Ð³Ð¾ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ; ÑÐ¾ÑÑÐµÐ½ÑÑ Ð¸ P2P "
-        "Ð·Ð°Ð¿ÑÐµÑÐµÐ½Ñ ÑÑÐ»Ð¾Ð²Ð¸ÑÐ¼Ð¸ ÑÐµÑÐ²Ð¸ÑÐ°.\n\n"
-        "<b>ÐÐ¾Ð·Ð²ÑÐ°Ñ</b>\n"
-        "Ð ÑÐµÑÐµÐ½Ð¸Ðµ 7 Ð´Ð½ÐµÐ¹ Ñ Ð¿ÐµÑÐ²Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÑ Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°ÐµÐ¼ Stars Ð¿Ð¾Ð»Ð½Ð¾ÑÑÑÑ.",
+        "<b>Частые вопросы</b>\n\n"
+        "<b>Не подключается</b>\n"
+        "1) Проверьте, что в клиенте выбрана подписка, а не старый конфиг.\n"
+        "2) Переключитесь на другую ноду из списка.\n"
+        "3) Обновите клиент до последней версии.\n"
+        "4) Напишите в /support — пришлём рабочую ноду.\n\n"
+        "<b>Сколько трафика</b>\n"
+        "Тарифы безлимитные в рамках честного использования; торренты и P2P "
+        "запрещены условиями сервиса.\n\n"
+        "<b>Возврат</b>\n"
+        "В течение 7 дней с первой оплаты возвращаем Stars полностью.",
         parse_mode=ParseMode.HTML)
 
 @router.message(Command("app"))
 async def cmd_app(message, bot: Bot):
-    """ÐÑÐºÑÑÑÑ Mini App Ñ ÑÐ°ÑÐ¸ÑÐ°Ð¼Ð¸."""
+    """Открыть Mini App с тарифами."""
     await message.answer(
-        "Ð¢Ð°ÑÐ¸ÑÑ Ð¸ Ð¾Ð¿Ð»Ð°ÑÐ° â Ð² Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸:",
+        "Тарифы и оплата — в приложении:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="ð³ Ð¢Ð°ÑÐ¸ÑÑ", web_app=WebAppInfo(url=f"https://{SUB_HOST}/app"))],
+            [InlineKeyboardButton(text="💳 Тарифы", web_app=WebAppInfo(url=f"https://{SUB_HOST}/app"))],
         ]))
 
 
 @router.message(Command("lead"))
 async def cmd_lead(message):
-    """ÐÑÐ´Ð°ÑÑ Ð¿Ð¾Ð»ÐµÐ·Ð½ÑÑ Ð¿Ð°Ð¼ÑÑÐºÑ. ÐÐ°Ð¶Ð´Ð°Ñ Ð¿Ð°Ð¼ÑÑÐºÐ° Ð¿Ð¾Ð¼ÐµÑÐµÐ½Ð° ÑÐ²Ð¾Ð¸Ð¼ ÐºÐ¾Ð´Ð¾Ð¼ Ð¸ÑÑÐ¾ÑÐ½Ð¸ÐºÐ°."""
+    """Выдаёт полезную памятку. Каждая памятка помечена своим кодом источника."""
     args = (message.text or "").split(maxsplit=1)
     key = args[1].strip() if len(args) > 1 else ""
     if key not in LEAD_MAGNETS:
         await message.answer(
-            "ÐÐ¾ÑÑÑÐ¿Ð½ÑÐµ Ð¿Ð°Ð¼ÑÑÐºÐ¸: " + ", ".join(LEAD_MAGNETS.keys()) + "\n"
-            "Ð¤Ð¾ÑÐ¼Ð°Ñ: /lead <ÐºÐ¾Ð´>", parse_mode=ParseMode.HTML)
+            "Доступные памятки: " + ", ".join(LEAD_MAGNETS.keys()) + "\n"
+            "Формат: /lead <код>", parse_mode=ParseMode.HTML)
         return
     text = lead_text(key)
     if not text:
-        await message.answer("ÐÐ°Ð¼ÑÑÐºÐ° Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð¾ Ð½ÐµÐ´Ð¾ÑÑÑÐ¿Ð½Ð°.")
+        await message.answer("Памятка временно недоступна.")
         return
     src = LEAD_SRC.get(key, "src_lead")
     botname = os.getenv("BOT_USERNAME", "vpn_bot")
-    await message.answer(text + "\n\nÐ¡ÑÑÐ»ÐºÐ° Ð´Ð»Ñ Ð¿ÐµÑÐµÑÐ¾Ð´Ð°: https://t.me/%s?start=%s" % (botname, src),
+    await message.answer(text + "\n\nСсылка для перехода: https://t.me/%s?start=%s" % (botname, src),
                          parse_mode=ParseMode.HTML)
 
 
@@ -1043,24 +1044,24 @@ async def cmd_ref(message):
     earned = (invited // 3) * 7
     pending = 3 - (invited % 3)
     await message.answer(
-        f"ÐÐ°ÑÐ° ÑÑÑÐ»ÐºÐ° Ð´Ð»Ñ Ð´ÑÑÐ·ÐµÐ¹:\n<code>{link}</code>\n\n"
-        f"ÐÑÐ¸Ð³Ð»Ð°ÑÐµÐ½Ð¾: {invited}. ÐÐ°ÑÐ¸ÑÐ»ÐµÐ½Ð¾ Ð±Ð¾Ð½ÑÑÐ¾Ð¼: {earned} Ð´Ð½ÐµÐ¹. "
-        f"ÐÐ¾ ÑÐ»ÐµÐ´ÑÑÑÐµÐ³Ð¾ Ð±Ð¾Ð½ÑÑÐ°: {pending} Ð¿ÑÐ¸Ð³Ð»Ð°ÑÑÐ½Ð½ÑÑ.\n\n"
-        f"ÐÑÑÐ³ ÑÐ¾Ð¶Ðµ Ð¿Ð¾Ð»ÑÑÐ°ÐµÑ +1 Ð´ÐµÐ½Ñ Ð¿ÑÐ¸ Ð¿ÐµÑÐµÑÐ¾Ð´Ðµ Ð¿Ð¾ ÑÑÑÐ»ÐºÐµ.",
+        f"Ваша ссылка для друзей:\n<code>{link}</code>\n\n"
+        f"Приглашено: {invited}. Начислено бонусом: {earned} дней. "
+        f"До следующего бонуса: {pending} приглашённых.\n\n"
+        f"Друг тоже получает +1 день при переходе по ссылке.",
         parse_mode=ParseMode.HTML)
 
 @router.message(Command("mira"))
 async def cmd_mira(message):
-    """ÐÐ°ÑÑÐ½ÑÑÐºÐ° Mira: ÑÑÑÐ»ÐºÐ° + Ð±Ð¾Ð½ÑÑÐ½ÑÐµ Ð´Ð½Ð¸ VPN Ð·Ð° Ð¿ÐµÑÐµÑÐ¾Ð´."""
+    """Партнёрка Mira: ссылка + бонусные дни VPN за переход."""
     text = mira_ref.MIRA_TEXT.format(link=mira_ref.mira_link(),
                                       days=mira_ref.MIRA_BONUS_DAYS,
                                       invitee=mira_ref.MIRA_INVITEE_DAYS,
                                       invite=mira_ref.personal_link(message.from_user.id))
     ok, _ = safe_text(text)
     if not ok:
-        text = ("<b>Mira â ÐÐ-Ð°ÑÑÐ¸ÑÑÐµÐ½Ñ Ð¿ÑÐ¾ÐµÐºÑÐ°</b>\n\n"
-                "ÐÐ°ÑÐ° ÑÑÑÐ»ÐºÐ°: <code>%s</code>\n\n"
-                "ÐÐ¾Ð½ÑÑ: %d Ð´Ð½Ñ Ð´Ð¾Ð¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»ÑÐ½Ð¾Ð³Ð¾ Ð´Ð¾ÑÑÑÐ¿Ð° Ðº VPN Ð·Ð° Ð¿ÐµÑÐµÑÐ¾Ð´ Ð¿Ð¾ ÑÑÑÐ»ÐºÐµ."
+        text = ("<b>Mira — ИИ-ассистент проекта</b>\n\n"
+                "Ваша ссылка: <code>%s</code>\n\n"
+                "Бонус: %d дня дополнительного доступа к VPN за переход по ссылке."
                 % (mira_ref.mira_link(), mira_ref.MIRA_BONUS_DAYS))
     await message.answer(text, parse_mode=ParseMode.HTML,
                          disable_web_page_preview=True)
@@ -1075,36 +1076,36 @@ async def cmd_stats(message):
         now = int(time.time())
         active = c.execute("SELECT COUNT(*) n FROM users WHERE sub_until>?", (now,)).fetchone()["n"]
         trials = c.execute("SELECT COUNT(*) n FROM users WHERE trial_until>?", (now,)).fetchone()["n"]
-    await message.answer(f"ÐÐ¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»ÐµÐ¹: {users}\nÐÐºÑÐ¸Ð²Ð½ÑÑ: {active}\nÐ¢ÑÐ¸Ð°Ð»Ð¾Ð²: {trials}\n"
-                         f"ÐÑÐ¾Ð´Ð°Ð¶: {paid['n']}\nÐÐ²ÑÐ·Ð´ ÑÐ¾Ð±ÑÐ°Ð½Ð¾: {paid['s'] or 0}")
+    await message.answer(f"Пользователей: {users}\nАктивных: {active}\nТриалов: {trials}\n"
+                         f"Продаж: {paid['n']}\nЗвёзд собрано: {paid['s'] or 0}")
 
 
 @router.message(Command("refund"))
 async def cmd_refund(message, bot: Bot):
-    """ÐÐ°Ð¿ÑÐ¾Ñ Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ° Stars: 7 Ð´Ð½ÐµÐ¹ Ñ Ð¿ÐµÑÐ²Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÑ. ÐÐ¾Ð·Ð²ÑÐ°Ñ = Ð¾ÑÐ·ÑÐ² Ð´Ð¾ÑÑÑÐ¿Ð°."""
+    """Запрос возврата Stars: 7 дней с первой оплаты. Возврат = отзыв доступа."""
     uid = message.from_user.id
     with db() as c:
         row = c.execute("""SELECT * FROM payments WHERE uid=? AND status='paid'
                             ORDER BY ts ASC LIMIT 1""", (uid,)).fetchone()
     if not row:
-        await message.answer("ÐÐ¾ÐºÑÐ¿Ð¾Ðº Ð½Ðµ Ð½Ð°Ð¹Ð´ÐµÐ½Ð¾."); return
+        await message.answer("Покупок не найдено."); return
     pay = dict(row)
     if time.time() - pay["ts"] > 7 * 86400:
-        await message.answer("ÐÑÐ¾ÑÐ»Ð¾ Ð±Ð¾Ð»ÑÑÐµ 7 Ð´Ð½ÐµÐ¹ Ñ Ð¿ÐµÑÐ²Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÑ â Ð²Ð¾Ð·Ð²ÑÐ°Ñ Ð¿Ð¾ Ð¿ÑÐ°Ð²Ð¸Ð»Ð°Ð¼ ÑÐµÑÐ²Ð¸ÑÐ° Ð½Ðµ Ð´Ð¾ÑÑÑÐ¿ÐµÐ½. "
-                             "ÐÐ°Ð¿Ð¸ÑÐ¸ÑÐµ Ð² /support, ÑÐ°Ð·Ð±ÐµÑÑÐ¼ Ð²ÑÑÑÐ½ÑÑ."); return
+        await message.answer("Прошло больше 7 дней с первой оплаты — возврат по правилам сервиса не доступен. "
+                             "Напишите в /support, разберём вручную."); return
     u = get_user(uid)
     try:
         await bot.refund_star_payment(user_id=uid, telegram_payment_charge_id=pay["charge_id"])
     except Exception as e:
         log.warning("refund failed uid=%s: %s", uid, e)
-        await message.answer("ÐÐµ Ð¿Ð¾Ð»ÑÑÐ¸Ð»Ð¾ÑÑ Ð¾ÑÐ¾ÑÐ¼Ð¸ÑÑ Ð²Ð¾Ð·Ð²ÑÐ°Ñ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸, Ð½Ð°Ð¿Ð¸ÑÐ¸ÑÐµ Ð² /support."); return
+        await message.answer("Не получилось оформить возврат автоматически, напишите в /support."); return
     with db() as c:
         c.execute("UPDATE payments SET status='refunded' WHERE id=?", (pay["id"],))
         c.execute("UPDATE users SET sub_until=0, refunded=1 WHERE uid=?", (uid,))
-    await message.answer("ÐÐ¾Ð·Ð²ÑÐ°Ñ Ð¾ÑÐ¾ÑÐ¼Ð»ÐµÐ½, Stars Ð²ÐµÑÐ½ÑÑÑÑ Ð½Ð° Ð²Ð°Ñ Ð±Ð°Ð»Ð°Ð½Ñ Telegram. "
-                         "ÐÐ¾ÑÑÑÐ¿ Ð¾ÑÐºÐ»ÑÑÑÐ½. Ð¡Ð¿Ð°ÑÐ¸Ð±Ð¾, ÑÑÐ¾ Ð±ÑÐ»Ð¸ Ñ Ð½Ð°Ð¼Ð¸ ð")
+    await message.answer("Возврат оформлен, Stars вернутся на ваш баланс Telegram. "
+                         "Доступ отключён. Спасибо, что были с нами 🙏")
 
-# ---------------- HTTP: Ð¾ÑÐ´Ð°ÑÐ° Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸ ----------------
+# ---------------- HTTP: отдача подписки ----------------
 async def sub_handler(request):
     uuid_ = request.match_info.get("uuid", "")
     with db() as c:
@@ -1136,7 +1137,7 @@ async def health(request):
 
 
 def plan_of(uid):
-    """Ð¢ÐµÐºÑÑÐ¸Ð¹ ÑÐ°ÑÐ¸Ñ: Ð¿Ð¾ÑÐ»ÐµÐ´Ð½ÑÑ Ð¾Ð¿Ð»Ð°ÑÐ°, Ð¸Ð½Ð°ÑÐµ Ð¿ÑÐ¾Ð±Ð½ÑÐ¹."""
+    """Текущий тариф: последняя оплата, иначе пробный."""
     with db() as c:
         r = c.execute("SELECT plan FROM payments WHERE uid=? AND status='paid' ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
         if r and r["plan"]:
@@ -1147,10 +1148,10 @@ def plan_of(uid):
     return "trial"
 
 def routes_info():
-    """Ð¡Ð¿Ð¸ÑÐ¾Ðº Ð¼Ð°ÑÑÑÑÑÐ¾Ð² Ð´Ð»Ñ ÐºÐ»Ð¸ÐµÐ½ÑÐ°: Ð¸Ð¼Ñ, ÑÐ¸Ð¿, Ð·Ð°Ð´ÐµÑÐ¶ÐºÐ°, Ð¿ÑÐ¸Ð·Ð½Ð°Ðº Ð¶Ð¸Ð²Ð¾ÑÑÐ¸.
+    """Список маршрутов для клиента: имя, тип, задержка, признак живости.
 
-    ÐÐ»Ð¸ÐµÐ½Ñ Ð¿Ð¾ÐºÐ°Ð·ÑÐ²Ð°ÐµÑ Ð¸Ñ Ð² ÑÑÑÐ½Ð¾Ð¼ Ð²ÑÐ±Ð¾ÑÐµ ÑÐµÑÐ²ÐµÑÐ°. ÐÐ¾ÑÑÐ´Ð¾Ðº ÑÐ¾Ð²Ð¿Ð°Ð´Ð°ÐµÑ Ñ
-    ordered_nodes Ð±ÐµÐ· uid: ÑÐµÑÐ²ÐµÑ Ð¾ÑÐ´Ð°ÑÑ Ð²ÐµÑÑ Ð½Ð°Ð±Ð¾Ñ, Ð° ÐºÐ»Ð¸ÐµÐ½Ñ Ð²ÑÐ±Ð¸ÑÐ°ÐµÑ.
+    Клиент показывает их в ручном выборе сервера. Порядок совпадает с
+    ordered_nodes без uid: сервер отдаёт весь набор, а клиент выбирает.
     """
     health = ROUTE_HEALTH.get("rows") or {}
     out = []
@@ -1175,9 +1176,9 @@ def route_ping(name):
     row = h.get(name) or {}
     return row.get("ms") or 0
 
-# ---------------- ÐÑÐ¸Ð²ÑÐ·ÐºÐ° ÑÑÑÑÐ¾Ð¹ÑÑÐ² (Ð´Ð»Ñ ÑÐ²Ð¾ÐµÐ³Ð¾ ÐºÐ»Ð¸ÐµÐ½ÑÐ°) ----------------
+# ---------------- Привязка устройств (для своего клиента) ----------------
 def device_token(uid):
-    """ÐÐ¾Ð·Ð²ÑÐ°ÑÐ°ÐµÑ (ÑÐ¾Ð·Ð´Ð°ÑÑ) ÑÐ¾ÐºÐµÐ½ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð° Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ."""
+    """Возвращает (создаёт) токен устройства пользователя."""
     with db() as c:
         r = c.execute("SELECT token FROM devices WHERE uid=? ORDER BY created DESC LIMIT 1", (uid,)).fetchone()
         if r:
@@ -1192,18 +1193,18 @@ def uid_by_device(token):
         return r["uid"] if r else None
 
 def best_reality_node(uid):
-    """ÐÑÑÑÐ¸Ð¹ Reality-Ð¼Ð°ÑÑÑÑÑ Ð¿Ð¾ Ð¶Ð¸Ð²Ð¾Ð¹ Ð·Ð°Ð´ÐµÑÐ¶ÐºÐµ."""
+    """Лучший Reality-маршрут по живой задержке."""
     nodes = [n for n in ordered_nodes(uid) if n.get("type") == "reality" and n.get("pbk")]
     health = ROUTE_HEALTH.get("rows") or {}
     nodes.sort(key=lambda n: (health.get(n.get("name"), {}).get("ms") or 9999))
     return nodes[0] if nodes else None
 
 def _client_outbounds(nodes, uuid_):
-    """ÐÑÑÐ±Ð°ÑÐ½Ð´Ñ Ð´Ð»Ñ ÐºÐ»Ð¸ÐµÐ½ÑÐ°: Reality-Ð¼Ð°ÑÑÑÑÑÑ + XHTTP-ÑÐµÐ·ÐµÑÐ².
+    """Аутбаунды для клиента: Reality-маршруты + XHTTP-резерв.
 
-    ÐÐ°Ð¶Ð´Ð¾Ð¼Ñ Ð¼Ð°ÑÑÑÑÑÑ â ÑÐ²Ð¾Ð¹ ÑÐµÐ³, ÑÑÐ¾Ð±Ñ Ð±Ð°Ð»Ð°Ð½ÑÐ¸ÑÐ¾Ð²ÑÐ¸Ðº Ð¿ÐµÑÐµÐºÐ»ÑÑÐ°Ð» Ð¸Ñ.
-    MTProto Ð² Xray Ð½Ðµ Ð²ÑÑÐ°Ð¶Ð°ÐµÑÑÑ, Ð¾Ð½ Ð¾ÑÑÐ°ÑÑÑÑ ÑÐ¾Ð»ÑÐºÐ¾ Ð² Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐµ Ð´Ð»Ñ
-    Ð²Ð½ÐµÑÐ½Ð¸Ñ ÐºÐ»Ð¸ÐµÐ½ÑÐ¾Ð².
+    Каждому маршруту — свой тег, чтобы балансировщик переключал их.
+    MTProto в Xray не выражается, он остаётся только в подписке для
+    внешних клиентов.
     """
     outs = []
     for i, n in enumerate(nodes):
@@ -1263,13 +1264,13 @@ def _client_outbounds(nodes, uuid_):
 
 
 def build_xray_config(uid, uuid_, route=None):
-    """ÐÐ¾ÑÐ¾Ð²ÑÐ¹ ÐºÐ¾Ð½ÑÐ¸Ð³ Xray Ð´Ð»Ñ Ð½Ð°ÑÐµÐ³Ð¾ ÐºÐ»Ð¸ÐµÐ½ÑÐ°.
+    """Готовый конфиг Xray для нашего клиента.
 
-    ÐÐ°Ð¶Ð½Ð¾: Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ ÑÑÐ¾Ð¸Ñ Ð»ÑÐ³ÐºÐ¾Ðµ ÑÐ´ÑÐ¾ (AndroidLibXrayLite), Ð³Ð´Ðµ Ð½ÐµÑ
-    observatory/balancer. ÐÑÐ»Ð¸ Ð¾ÑÐ´Ð°ÑÑ ÐºÐ¾Ð½ÑÐ¸Ð³ Ñ Ð±Ð°Ð»Ð°Ð½ÑÐ¸ÑÐ¾Ð²ÑÐ¸ÐºÐ¾Ð¼, Ð¼Ð°ÑÑÑÑÑ
-    Ð½Ðµ ÑÐ°Ð·ÑÐµÑÐ°ÐµÑÑÑ â ÑÑÐ°ÑÐ¸Ðº Ð½Ðµ Ð¸Ð´ÑÑ, ÑÐ¾ÑÑ Ð·Ð½Ð°ÑÐ¾Ðº VPN Ð³Ð¾ÑÐ¸Ñ. ÐÐ¾ÑÑÐ¾Ð¼Ñ
-    ÐºÐ¾Ð½ÑÐ¸Ð³ Ð²ÑÐµÐ³Ð´Ð° ÑÐ¾Ð´ÐµÑÐ¶Ð¸Ñ ÐÐÐÐ Ð¼Ð°ÑÑÑÑÑ, Ð° Ð¿ÐµÑÐµÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ð´ÐµÐ»Ð°ÐµÑ ÐºÐ»Ð¸ÐµÐ½Ñ:
-    Ð¾Ð½ Ð¿ÐµÑÐµÐ±Ð¸ÑÐ°ÐµÑ Ð¼Ð°ÑÑÑÑÑÑ Ð¿Ð¾ ÑÐ¿Ð¸ÑÐºÑ routes Ð¸ Ð±ÐµÑÑÑ ÑÐ¾Ñ, ÐºÐ¾ÑÐ¾ÑÑÐ¹ Ð·Ð°ÑÐ°Ð±Ð¾ÑÐ°Ð».
+    Важно: в клиенте стоит лёгкое ядро (AndroidLibXrayLite), где нет
+    observatory/balancer. Если отдать конфиг с балансировщиком, маршрут
+    не разрешается — трафик не идёт, хотя значок VPN горит. Поэтому
+    конфиг всегда содержит ОДИН маршрут, а переключение делает клиент:
+    он перебирает маршруты по списку routes и берёт тот, который заработал.
     """
     nodes = [n for n in ordered_nodes(uid)
              if n.get("type") in ("reality", "xhttp")]
@@ -1290,16 +1291,16 @@ def build_xray_config(uid, uuid_, route=None):
         "inbounds": [{
             "tag": "tun",
             "protocol": "tun",
-            # gateway Ð¾Ð±ÑÐ·Ð°Ð½ ÑÐ¾Ð²Ð¿Ð°Ð´Ð°ÑÑ Ñ Ð°Ð´ÑÐµÑÐ¾Ð¼, ÐºÐ¾ÑÐ¾ÑÑÐ¹ Android Ð½Ð°Ð·Ð½Ð°ÑÐ°ÐµÑ
-            # Ð¸Ð½ÑÐµÑÑÐµÐ¹ÑÑ Ð² VpnService (10.10.0.2/30), Ð¸Ð½Ð°ÑÐµ ÑÐ´ÑÐ¾ Ð½Ðµ Ð±ÐµÑÑÑ fd
-            # Ð¸ ÑÑÐ°ÑÐ¸Ðº Ð½Ðµ Ð¸Ð´ÑÑ.
+            # gateway обязан совпадать с адресом, который Android назначает
+            # интерфейсу в VpnService (10.10.0.2/30), иначе ядро не берёт fd
+            # и трафик не идёт.
             "settings": {"name": "tun0", "mtu": 1280, "gateway": ["10.10.0.1/30"]},
         }],
         "outbounds": outs + [
             {"tag": "direct", "protocol": "freedom", "settings": {}},
             {"tag": "block", "protocol": "blackhole", "settings": {}},
         ],
-        # ÐÐ¸ÐºÐ°ÐºÐ¸Ñ balancers: Ð¿ÐµÑÐ²ÑÐ¹ Ð°ÑÑÐ±Ð°ÑÐ½Ð´ = Ð¼Ð°ÑÑÑÑÑ Ð¿Ð¾ ÑÐ¼Ð¾Ð»ÑÐ°Ð½Ð¸Ñ.
+        # Никаких balancers: первый аутбаунд = маршрут по умолчанию.
         "routing": {
             "domainStrategy": "AsIs",
             "rules": [
@@ -1310,15 +1311,15 @@ def build_xray_config(uid, uuid_, route=None):
     return cfg, name, routes
 
 
-# ---------------- ÐÐµÐ±: ÑÐ°Ð·ÑÑÐ² Ð·Ð°Ð¼ÐºÐ½ÑÑÐ¾Ð³Ð¾ ÐºÑÑÐ³Ð° ----------------
-# ÐÑÐ¾Ð±Ð»ÐµÐ¼Ð°: ÐµÑÐ»Ð¸ VPN ÑÐ°Ð·Ð´Ð°ÑÑÑÑ ÑÐ¾Ð»ÑÐºÐ¾ Ð²Ð½ÑÑÑÐ¸ Telegram, ÑÐ¾ Ð±ÐµÐ· VPN Ð² Telegram Ð½Ðµ Ð¿Ð¾Ð¿Ð°ÑÑÑ.
-# Ð ÐµÑÐµÐ½Ð¸Ðµ: Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¾ÑÐ´Ð°ÑÑÑÑ Ð¿Ð¾ Ð¾Ð±ÑÑÐ½Ð¾Ð¹ HTTPS-ÑÑÑÐ»ÐºÐµ (ÑÐ°Ð±Ð¾ÑÐ°ÐµÑ Ð¸ Ð±ÐµÐ· Telegram),
-# Ð° Ð»ÐµÐ½Ð´Ð¸Ð½Ð³ Ð¿Ð¾Ð´ÑÐºÐ°Ð·ÑÐ²Ð°ÐµÑ: Ð²ÐºÐ»ÑÑÐ¸ÑÐµ VPN Ð¿Ð¾ Ð¿ÑÑÐ¼Ð¾Ð¹ ÑÑÑÐ»ÐºÐµ-ÐºÐ¾Ð½ÑÐ¸Ð³Ñ, Ð·Ð°ÑÐµÐ¼ Ð¾ÑÐºÑÑÐ²Ð°Ð¹ÑÐµ Telegram.
+# ---------------- Веб: разрыв замкнутого круга ----------------
+# Проблема: если VPN раздаётся только внутри Telegram, то без VPN в Telegram не попасть.
+# Решение: подписка отдаётся по обычной HTTPS-ссылке (работает и без Telegram),
+# а лендинг подсказывает: включите VPN по прямой ссылке-конфигу, затем открывайте Telegram.
 
 LANDING = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</title>
+<title>Защищённый доступ</title>
 <style>
 :root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}
 *{box-sizing:border-box}
@@ -1340,75 +1341,75 @@ code{background:#0b0d11;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 .pill{display:inline-block;background:#1d2a44;color:#9cc0ff;padding:3px 10px;border-radius:999px;font-size:13px}
 .foot{color:var(--mut);font-size:13px;margin-top:26px}
 </style></head><body><div class="wrap">
-<h1>ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</h1>
-<p class="lead">ÐÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½Ð¾Ðµ ÑÐ¸ÑÑÐ¾Ð²Ð°Ð½Ð½Ð¾Ðµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ðº ÑÐµÑÐ²ÐµÑÐ°Ð¼ ÑÐµÑÐ²Ð¸ÑÐ°. ÐÐ¿Ð»Ð°ÑÐ° Ð² Telegram Stars.</p>
+<h1>Защищённый доступ</h1>
+<p class="lead">Персональное шифрованное подключение к серверам сервиса. Оплата в Telegram Stars.</p>
 
 <div class="card">
-<h2>ÐÐ°Ðº Ð½Ð°ÑÐ°ÑÑ <span class="pill">3 ÑÐ°Ð³Ð°</span></h2>
-<p>ÐÐ¾Ð´Ð¿Ð¸ÑÐºÑ Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿Ð¾Ð»ÑÑÐ¸ÑÑ Ð¸ Ð½Ð°ÑÑÑÐ¾Ð¸ÑÑ <b>Ð´Ð¾ Telegram</b> â ÑÑÑÐ»ÐºÐ¸ Ð½Ð¸Ð¶Ðµ ÑÐ°Ð±Ð¾ÑÐ°ÑÑ Ð² Ð¾Ð±ÑÑÐ½Ð¾Ð¼ Ð±ÑÐ°ÑÐ·ÐµÑÐµ.</p>
+<h2>Как начать <span class="pill">3 шага</span></h2>
+<p>Подписку можно получить и настроить <b>до Telegram</b> — ссылки ниже работают в обычном браузере.</p>
 <ol>
-<li>ÐÑÐºÑÐ¾Ð¹ÑÐµ Ð±Ð¾ÑÐ° <a href="__BOT__" target="_blank">@zashishchenny_dostup_bot</a> Ð¸ Ð½Ð°Ð¶Ð¼Ð¸ÑÐµ Â«ÐÐ¾Ð¿ÑÐ¾Ð±Ð¾Ð²Ð°ÑÑÂ» â Ð²ÑÐ´Ð°Ð´ÑÑ ÑÑÑÐ»ÐºÑ-Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ.</li>
-<li>Ð£ÑÑÐ°Ð½Ð¾Ð²Ð¸ÑÐµ ÐºÐ»Ð¸ÐµÐ½Ñ: Android â <b>Happ</b> Ð¸Ð»Ð¸ <b>v2rayNG</b>, iOS â <b>Streisand</b>, Windows/Mac â <b>NekoBox</b> Ð¸Ð»Ð¸ <b>ClashMeta</b>.</li>
-<li>Ð ÐºÐ»Ð¸ÐµÐ½ÑÐµ: Â«ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ¸Â» â Â«+Â» â Ð²ÑÑÐ°Ð²ÑÑÐµ ÑÑÑÐ»ÐºÑ â Ð²ÐºÐ»ÑÑÐ¸ÑÐµ ÑÑÐ¼Ð±Ð»ÐµÑ.</li>
+<li>Откройте бота <a href="__BOT__" target="_blank">@zashishchenny_dostup_bot</a> и нажмите «Попробовать» — выдадут ссылку-подписку.</li>
+<li>Установите клиент: Android — <b>Happ</b> или <b>v2rayNG</b>, iOS — <b>Streisand</b>, Windows/Mac — <b>NekoBox</b> или <b>ClashMeta</b>.</li>
+<li>В клиенте: «Подписки» → «+» → вставьте ссылку → включите тумблер.</li>
 </ol>
-<a class="btn" href="__BOT__">ÐÑÐºÑÑÑÑ Ð±Ð¾ÑÐ°</a>
+<a class="btn" href="__BOT__">Открыть бота</a>
 </div>
 
 <div class="card">
-<h2>ÐÑÐ»Ð¸ Telegram Ð½Ðµ Ð¾ÑÐºÑÑÐ²Ð°ÐµÑÑÑ</h2>
-<p>ÐÑÑÐ¼Ð°Ñ ÑÑÑÐ»ÐºÐ° Ð½Ð° ÐºÐ¾Ð½ÑÐ¸Ð³ÑÑÐ°ÑÐ¸Ñ Ð½Ðµ ÑÑÐµÐ±ÑÐµÑ Telegram â ÐµÑ Ð¼Ð¾Ð¶Ð½Ð¾ Ð¸Ð¼Ð¿Ð¾ÑÑÐ¸ÑÐ¾Ð²Ð°ÑÑ Ð² ÐºÐ»Ð¸ÐµÐ½Ñ ÑÑÐ°Ð·Ñ:</p>
-<a class="btn ghost" href="/sub/__UUID__?links=1">Ð¡ÐºÐ°ÑÐ°ÑÑ ÐºÐ¾Ð½ÑÐ¸Ð³ÑÑÐ°ÑÐ¸Ñ (vless, .txt)</a>
-<p>ÐÐ° iOS Ð¾ÑÐºÑÐ¾Ð¹ÑÐµ ÑÑÑ ÑÑÑÐ»ÐºÑ Ð² Safari Ð¸ Ð²ÑÐ±ÐµÑÐ¸ÑÐµ Â«ÐÑÐºÑÑÑÑ Ð² StreisandÂ».</p>
+<h2>Если Telegram не открывается</h2>
+<p>Прямая ссылка на конфигурацию не требует Telegram — её можно импортировать в клиент сразу:</p>
+<a class="btn ghost" href="/sub/__UUID__?links=1">Скачать конфигурацию (vless, .txt)</a>
+<p>На iOS откройте эту ссылку в Safari и выберите «Открыть в Streisand».</p>
 </div>
 
 <div class="card">
-<h2>ÐÑÐ»Ð¸ ÑÐ¾ÐµÐ´Ð¸Ð½ÐµÐ½Ð¸Ðµ Ð½ÐµÑÑÐ°Ð±Ð¸Ð»ÑÐ½Ð¾</h2>
-<p>ÐÐ»Ð¸ÐµÐ½Ñ ÑÐ¼ÐµÐµÑ <b>Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸ Ð¼ÐµÐ½ÑÑÑ ÑÐµÑÐ²ÐµÑ</b>: Ð·Ð°Ð¼ÐµÑ Ð·Ð°Ð´ÐµÑÐ¶ÐºÐ¸ Ð´Ð¾ Ð²ÑÐµÑ ÑÐ·Ð»Ð¾Ð² Ð¸Ð´ÑÑ Ð² ÑÐ¾Ð½Ðµ.</p>
+<h2>Если соединение нестабильно</h2>
+<p>Клиент умеет <b>автоматически менять сервер</b>: замер задержки до всех узлов идёт в фоне.</p>
 <ul>
-<li>Ð Ð±Ð¾ÑÐµ: <code>/speed</code> â ÑÐµÐºÑÑÐ¸Ðµ Ð·Ð°Ð´ÐµÑÐ¶ÐºÐ¸, <code>/node &lt;Ð¸Ð¼Ñ&gt;</code> â Ð·Ð°ÐºÑÐµÐ¿Ð¸ÑÑ ÑÐµÑÐ²ÐµÑ.</li>
-<li>Ð ÐºÐ»Ð¸ÐµÐ½ÑÐµ Ð²ÐºÐ»ÑÑÐ¸ÑÐµ Â«Ð°Ð²ÑÐ¾-Ð²ÑÐ±Ð¾Ñ ÑÐµÑÐ²ÐµÑÐ°Â» â ÑÐ¾Ð³Ð´Ð° Ð¿ÑÐ¸ Ð¾Ð±ÑÑÐ²Ðµ ÑÐ¾ÐµÐ´Ð¸Ð½ÐµÐ½Ð¸Ðµ Ð¿ÐµÑÐµÐºÐ»ÑÑÐ¸ÑÑÑ Ð½Ð° ÑÐµÐ·ÐµÑÐ²Ð½ÑÐ¹ ÑÐ·ÐµÐ».</li>
+<li>В боте: <code>/speed</code> — текущие задержки, <code>/node &lt;имя&gt;</code> — закрепить сервер.</li>
+<li>В клиенте включите «авто-выбор сервера» — тогда при обрыве соединение переключится на резервный узел.</li>
 </ul>
-<a class="btn ghost" href="t.me/__BOTNAME__">ÐÑÐ¾Ð²ÐµÑÐ¸ÑÑ ÑÐºÐ¾ÑÐ¾ÑÑÑ Ð² Ð±Ð¾ÑÐµ</a>
+<a class="btn ghost" href="t.me/__BOTNAME__">Проверить скорость в боте</a>
 </div>
 
 <div class="card">
-<h2>Ð¢Ð°ÑÐ¸ÑÑ</h2>
-<div class="kv"><span>1 Ð´ÐµÐ½Ñ</span><span>99 â­</span></div>
-<div class="kv"><span>7 Ð´Ð½ÐµÐ¹</span><span>100 â­</span></div>
-<div class="kv"><span>30 Ð´Ð½ÐµÐ¹</span><span>250 â­</span></div>
-<div class="kv"><span>90 Ð´Ð½ÐµÐ¹</span><span>600 â­</span></div>
-<div class="kv"><span>365 Ð´Ð½ÐµÐ¹</span><span>2000 â­</span></div>
-<p style="margin-top:12px">ÐÐµÑÐ¿Ð»Ð°ÑÐ½ÑÐ¹ ÑÑÐ¸Ð°Ð»: 24 ÑÐ°ÑÐ° / 2 ÐÐ.</p>
+<h2>Тарифы</h2>
+<div class="kv"><span>1 день</span><span>99 ⭐</span></div>
+<div class="kv"><span>7 дней</span><span>100 ⭐</span></div>
+<div class="kv"><span>30 дней</span><span>250 ⭐</span></div>
+<div class="kv"><span>90 дней</span><span>600 ⭐</span></div>
+<div class="kv"><span>365 дней</span><span>2000 ⭐</span></div>
+<p style="margin-top:12px">Бесплатный триал: 24 часа / 2 ГБ.</p>
 </div>
 
-<p class="foot">ÐÐ°Ð½Ð°Ð» Ñ Ð½Ð¾Ð²Ð¾ÑÑÑÐ¼Ð¸ Ð¸ Ð¸Ð½ÑÑÑÑÐºÑÐ¸ÑÐ¼Ð¸: <a href="__CHANNEL__" target="_blank">@zashishchenny_dostup_official</a><br>
-ÐÐ¾ÐºÑÐ¼ÐµÐ½ÑÑ: <a href="/offer">Ð¾ÑÐµÑÑÐ°</a> Â· <a href="/privacy">Ð¿Ð¾Ð»Ð¸ÑÐ¸ÐºÐ° Ð´Ð°Ð½Ð½ÑÑ</a> Â· <a href="/aup">Ð¿ÑÐ°Ð²Ð¸Ð»Ð° Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ</a> Â· <a href="/refund">Ð²Ð¾Ð·Ð²ÑÐ°Ñ</a> Â· <a href="/support">Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÐ°</a> Â· <a href="/reqs">ÑÐµÐºÐ²Ð¸Ð·Ð¸ÑÑ</a></p>
+<p class="foot">Канал с новостями и инструкциями: <a href="__CHANNEL__" target="_blank">@zashishchenny_dostup_official</a><br>
+Документы: <a href="/offer">оферта</a> · <a href="/privacy">политика данных</a> · <a href="/aup">правила использования</a> · <a href="/refund">возврат</a> · <a href="/support">поддержка</a> · <a href="/reqs">реквизиты</a></p>
 </div></body></html>"""
 
 DOC_PAGES = {
-    "privacy": ("ÐÐ¾Ð»Ð¸ÑÐ¸ÐºÐ° Ð¾Ð±ÑÐ°Ð±Ð¾ÑÐºÐ¸ Ð¿ÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½ÑÑ Ð´Ð°Ð½Ð½ÑÑ", "ÐÐ°ÐºÐ¸Ðµ Ð´Ð°Ð½Ð½ÑÐµ Ð¾Ð±ÑÐ°Ð±Ð°ÑÑÐ²Ð°ÐµÑ ÑÐµÑÐ²Ð¸Ñ Ð¸ ÐºÐ°Ðº Ð¸Ñ ÑÐ´Ð°Ð»Ð¸ÑÑ.", '<div class="card"><h2>1. ÐÐ°ÐºÐ¸Ðµ Ð´Ð°Ð½Ð½ÑÐµ Ð¾Ð±ÑÐ°Ð±Ð°ÑÑÐ²Ð°ÑÑÑÑ</h2><ul>\n<li>ÐÐ´ÐµÐ½ÑÐ¸ÑÐ¸ÐºÐ°ÑÐ¾Ñ Telegram (Telegram ID), Ð¸Ð¼Ñ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ Ð¿ÑÐ¸ Ð½Ð°Ð»Ð¸ÑÐ¸Ð¸.</li>\n<li>ÐÐ´ÐµÐ½ÑÐ¸ÑÐ¸ÐºÐ°ÑÐ¾Ñ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ (device token) Ð¸ ÑÐµÑÐ½Ð¸ÑÐµÑÐºÐ¸Ð¹ Ð¸Ð´ÐµÐ½ÑÐ¸ÑÐ¸ÐºÐ°ÑÐ¾Ñ ÑÑÑÐ°Ð½Ð¾Ð²ÐºÐ¸.</li>\n<li>ÐÐ°ÑÑ Ð½Ð°ÑÐ°Ð»Ð° Ð¸ Ð¾ÐºÐ¾Ð½ÑÐ°Ð½Ð¸Ñ Ð¾Ð¿Ð»Ð°ÑÐµÐ½Ð½Ð¾Ð³Ð¾ Ð¿ÐµÑÐ¸Ð¾Ð´Ð°, ÑÐ°ÑÐ¸Ñ, ÑÑÐ¼Ð¼Ð° Ð¾Ð¿Ð»Ð°ÑÑ Ð² Stars.</li>\n<li>ÐÐ±ÐµÐ·Ð»Ð¸ÑÐµÐ½Ð½Ð°Ñ ÑÐµÑÐ½Ð¸ÑÐµÑÐºÐ°Ñ ÑÑÐ°ÑÐ¸ÑÑÐ¸ÐºÐ° Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ð¹: Ð²ÑÐµÐ¼Ñ, ÑÐ·ÐµÐ», ÑÐµÐ·ÑÐ»ÑÑÐ°Ñ.</li>\n</ul></div>\n<div class="card"><h2>2. Ð¦ÐµÐ»Ð¸ Ð¾Ð±ÑÐ°Ð±Ð¾ÑÐºÐ¸</h2><ul>\n<li>ÐÑÐ´Ð°ÑÐ° Ð¸ ÑÐ¾Ð¿ÑÐ¾Ð²Ð¾Ð¶Ð´ÐµÐ½Ð¸Ðµ Ð´Ð¾ÑÑÑÐ¿Ð° Ðº ÑÐµÑÐ²Ð¸ÑÑ.</li>\n<li>ÐÐ±ÑÐ°Ð±Ð¾ÑÐºÐ° Ð¾Ð¿Ð»Ð°ÑÑ, Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ¾Ð² Ð¸ Ð²ÑÐ´Ð°ÑÐ° ÑÐµÐºÐ°.</li>\n<li>Ð¢ÐµÑÐ½Ð¸ÑÐµÑÐºÐ°Ñ Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÐ° Ð¸ Ð´Ð¸Ð°Ð³Ð½Ð¾ÑÑÐ¸ÐºÐ° ÐºÐ°ÑÐµÑÑÐ²Ð° ÑÐ¾ÐµÐ´Ð¸Ð½ÐµÐ½Ð¸Ñ.</li>\n</ul></div>\n<div class="card"><h2>3. Ð¡Ð¾Ð´ÐµÑÐ¶Ð¸Ð¼Ð¾Ðµ ÑÑÐ°ÑÐ¸ÐºÐ°</h2><p>Ð¡Ð¾Ð´ÐµÑÐ¶Ð¸Ð¼Ð¾Ðµ Ð¿ÐµÑÐµÐ´Ð°Ð²Ð°ÐµÐ¼ÑÑ Ð´Ð°Ð½Ð½ÑÑ, Ð¿Ð¾ÑÐµÑÐ°ÐµÐ¼ÑÐµ ÑÐ°Ð¹ÑÑ, ÑÐ¾Ð¾Ð±ÑÐµÐ½Ð¸Ñ Ð¸ ÑÐ¾Ð´ÐµÑÐ¶Ð¸Ð¼Ð¾Ðµ ÑÐ°Ð¹Ð»Ð¾Ð² Ð½Ðµ Ð¿ÑÐ¾ÑÐ¼Ð°ÑÑÐ¸Ð²Ð°ÑÑÑÑ, Ð½Ðµ Ð»Ð¾Ð³Ð¸ÑÑÑÑÑÑ Ð¸ Ð½Ðµ ÑÐ¾ÑÑÐ°Ð½ÑÑÑÑÑ. ÐÐ±ÑÐ°Ð±Ð°ÑÑÐ²Ð°ÑÑÑÑ ÑÐ¾Ð»ÑÐºÐ¾ ÑÐµÑÐ½Ð¸ÑÐµÑÐºÐ¸Ðµ Ð¼ÐµÑÐ°Ð´Ð°Ð½Ð½ÑÐµ ÑÐ¾ÐµÐ´Ð¸Ð½ÐµÐ½Ð¸Ñ, Ð½ÐµÐ¾Ð±ÑÐ¾Ð´Ð¸Ð¼ÑÐµ Ð´Ð»Ñ Ð¼Ð°ÑÑÑÑÑÐ¸Ð·Ð°ÑÐ¸Ð¸.</p></div>\n<div class="card"><h2>4. ÐÐµÑÐµÐ´Ð°ÑÐ° ÑÑÐµÑÑÐ¸Ð¼ Ð»Ð¸ÑÐ°Ð¼</h2><p>ÐÐ°Ð½Ð½ÑÐµ Ð½Ðµ Ð¿ÑÐ¾Ð´Ð°ÑÑÑÑ Ð¸ Ð½Ðµ Ð¿ÐµÑÐµÐ´Ð°ÑÑÑÑ ÑÑÐµÑÑÐ¸Ð¼ Ð»Ð¸ÑÐ°Ð¼, ÐºÑÐ¾Ð¼Ðµ ÑÐ»ÑÑÐ°ÐµÐ², Ð¿ÑÐµÐ´ÑÑÐ¼Ð¾ÑÑÐµÐ½Ð½ÑÑ Ð·Ð°ÐºÐ¾Ð½Ð¾Ð¼, Ð° ÑÐ°ÐºÐ¶Ðµ Ð¸Ð½ÑÑÐ°ÑÑÑÑÐºÑÑÑÐ½ÑÐ¼ Ð¿Ð¾ÑÑÐ°Ð²ÑÐ¸ÐºÐ°Ð¼ Ð² Ð¾Ð±ÑÑÐ¼Ðµ, Ð½ÐµÐ¾Ð±ÑÐ¾Ð´Ð¸Ð¼Ð¾Ð¼ Ð´Ð»Ñ ÑÐ°Ð±Ð¾ÑÑ ÑÐµÑÐ²Ð¸ÑÐ° (ÑÐ¾ÑÑÐ¸Ð½Ð³, Ð¿Ð»Ð°ÑÑÐ¶Ð½Ð°Ñ ÑÐ¸ÑÑÐµÐ¼Ð° Telegram).</p></div>\n<div class="card"><h2>5. Ð¡ÑÐ¾ÐºÐ¸ ÑÑÐ°Ð½ÐµÐ½Ð¸Ñ</h2><ul>\n<li>ÐÐ°Ð½Ð½ÑÐµ Ð¾ Ð¿Ð»Ð°ÑÐµÐ¶Ð°Ñ â Ð² ÑÐµÑÐµÐ½Ð¸Ðµ ÑÑÐ¾ÐºÐ¾Ð², ÑÑÑÐ°Ð½Ð¾Ð²Ð»ÐµÐ½Ð½ÑÑ Ð·Ð°ÐºÐ¾Ð½Ð¾Ð´Ð°ÑÐµÐ»ÑÑÑÐ²Ð¾Ð¼ Ð¾ Ð±ÑÑÐ³Ð°Ð»ÑÐµÑÑÐºÐ¾Ð¼ Ð¸ Ð½Ð°Ð»Ð¾Ð³Ð¾Ð²Ð¾Ð¼ ÑÑÑÑÐµ.</li>\n<li>Ð¢ÐµÑÐ½Ð¸ÑÐµÑÐºÐ¸Ðµ Ð¸Ð´ÐµÐ½ÑÐ¸ÑÐ¸ÐºÐ°ÑÐ¾ÑÑ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ â Ð´Ð¾ Ð¼Ð¾Ð¼ÐµÐ½ÑÐ° ÑÐ´Ð°Ð»ÐµÐ½Ð¸Ñ ÑÑÑÑÐ½Ð¾Ð¹ Ð·Ð°Ð¿Ð¸ÑÐ¸ Ð¸Ð»Ð¸ 12 Ð¼ÐµÑÑÑÐµÐ² Ð¿Ð¾ÑÐ»Ðµ Ð¿Ð¾ÑÐ»ÐµÐ´Ð½ÐµÐ¹ Ð°ÐºÑÐ¸Ð²Ð½Ð¾ÑÑÐ¸.</li>\n<li>ÐÑÑÐ½Ð°Ð»Ñ Ð¾Ð±ÑÐ°ÑÐµÐ½Ð¸Ð¹ Ð² Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÑ â Ð´Ð¾ 12 Ð¼ÐµÑÑÑÐµÐ².</li></ul></div>\n<div class="card"><h2>6. ÐÑÐ°Ð²Ð° Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ</h2><p>ÐÐ¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ Ð²Ð¿ÑÐ°Ð²Ðµ Ð·Ð°Ð¿ÑÐ¾ÑÐ¸ÑÑ ÑÐ²ÐµÐ´ÐµÐ½Ð¸Ñ Ð¾Ð± Ð¾Ð±ÑÐ°Ð±Ð¾ÑÐºÐµ, Ð¿Ð¾ÑÑÐµÐ±Ð¾Ð²Ð°ÑÑ ÑÐ´Ð°Ð»ÐµÐ½Ð¸Ñ Ð´Ð°Ð½Ð½ÑÑ, Ð¾ÑÐ¾Ð·Ð²Ð°ÑÑ ÑÐ¾Ð³Ð»Ð°ÑÐ¸Ðµ Ð½Ð° ÑÐ°ÑÑÑÐ»ÐºÐ¸, Ð° ÑÐ°ÐºÐ¶Ðµ Ð¾ÑÐºÐ°Ð·Ð°ÑÑÑÑ Ð¾Ñ Ð´Ð¾Ð³Ð¾Ð²Ð¾ÑÐ° Ñ Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ¾Ð¼. ÐÐ°Ð¿ÑÐ¾ÑÑ Ð½Ð°Ð¿ÑÐ°Ð²Ð»ÑÑÑÑÑ ÑÐµÑÐµÐ· Ð±Ð¾Ñ Ð² ÑÐ°Ð·Ð´ÐµÐ»Ðµ Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÐ¸.</p></div>\n<div class="card"><h2>7. Ð¡Ð¾Ð³Ð»Ð°ÑÐ¸Ðµ Ð½Ð° ÑÐ°ÑÑÑÐ»ÐºÐ¸</h2><p>ÐÐ½ÑÐ¾ÑÐ¼Ð°ÑÐ¸Ð¾Ð½Ð½ÑÐµ ÑÐ¾Ð¾Ð±ÑÐµÐ½Ð¸Ñ Ð¾ ÑÐ¾ÑÑÐ¾ÑÐ½Ð¸Ð¸ ÑÐµÑÐ²Ð¸ÑÐ° Ð¸ Ð½Ð¾Ð²ÑÑ Ð²ÐµÑÑÐ¸ÑÑ ÐºÐ»Ð¸ÐµÐ½ÑÐ° Ð¿ÑÐ¸ÑÐ¾Ð´ÑÑ Ð¿Ð¾ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐµ Ð² ÐºÐ°Ð½Ð°Ð»Ðµ. ÐÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½ÑÐµ ÑÐµÐºÐ»Ð°Ð¼Ð½ÑÐµ ÑÐ°ÑÑÑÐ»ÐºÐ¸ Ð½Ðµ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·ÑÑÑÑÑ. Ð¡Ð¾Ð³Ð»Ð°ÑÐ¸Ðµ Ð½Ð° Ð»ÑÐ±ÑÐµ Ð¾ÑÐ´ÐµÐ»ÑÐ½ÑÐµ ÑÐ°ÑÑÑÐ»ÐºÐ¸ Ð·Ð°Ð¿ÑÐ°ÑÐ¸Ð²Ð°ÐµÑÑÑ ÑÐ²Ð½Ð¾ Ð¸ Ð¾ÑÐ·ÑÐ²Ð°ÐµÑÑÑ Ð² Ð»ÑÐ±Ð¾Ð¹ Ð¼Ð¾Ð¼ÐµÐ½Ñ.</p></div>\n<div class="card"><h2>8. ÐÐ·Ð¼ÐµÐ½ÐµÐ½Ð¸Ñ</h2><p>ÐÐ¾Ð²Ð°Ñ ÑÐµÐ´Ð°ÐºÑÐ¸Ñ Ð¿ÑÐ±Ð»Ð¸ÐºÑÐµÑÑÑ Ð¿Ð¾ ÑÑÐ¾Ð¹ ÑÑÑÐ»ÐºÐµ Ð¸ Ð´ÐµÐ¹ÑÑÐ²ÑÐµÑ Ñ Ð¼Ð¾Ð¼ÐµÐ½ÑÐ° Ð¿ÑÐ±Ð»Ð¸ÐºÐ°ÑÐ¸Ð¸. ÐÑÐ¾Ð´Ð¾Ð»Ð¶ÐµÐ½Ð¸Ðµ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ ÑÐµÑÐ²Ð¸ÑÐ° Ð¾Ð·Ð½Ð°ÑÐ°ÐµÑ ÑÐ¾Ð³Ð»Ð°ÑÐ¸Ðµ Ñ Ð½Ð¾Ð²Ð¾Ð¹ ÑÐµÐ´Ð°ÐºÑÐ¸ÐµÐ¹.</p></div>\n<small>Ð ÐµÐ´Ð°ÐºÑÐ¸Ñ Ð¾Ñ 4 Ð´ÐµÐºÐ°Ð±ÑÑ 2026 Ð³.</small>'),
-    "aup": ("ÐÑÐ°Ð²Ð¸Ð»Ð° Ð´Ð¾Ð¿ÑÑÑÐ¸Ð¼Ð¾Ð³Ð¾ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ", "Ð£ÑÐ»Ð¾Ð²Ð¸Ñ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ ÑÐµÑÐ²Ð¸ÑÐ°.", '<div class="card"><h2>1. ÐÐ°Ð·Ð½Ð°ÑÐµÐ½Ð¸Ðµ ÑÐµÑÐ²Ð¸ÑÐ°</h2><p>Ð¡ÐµÑÐ²Ð¸Ñ Ð¿ÑÐµÐ´Ð¾ÑÑÐ°Ð²Ð»ÑÐµÑ Ð¿ÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½Ð¾Ðµ ÑÐ¸ÑÑÐ¾Ð²Ð°Ð½Ð½Ð¾Ðµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ðº ÑÐµÑÐ²ÐµÑÐ°Ð¼ Ð¾Ð¿ÐµÑÐ°ÑÐ¾ÑÐ° Ð´Ð»Ñ Ð·Ð°ÑÐ¸ÑÑ ÑÑÐ°ÑÐ¸ÐºÐ° Ð² Ð¿ÑÐ±Ð»Ð¸ÑÐ½ÑÑ ÑÐµÑÑÑ.</p></div>\n<div class="card"><h2>2. ÐÐ°Ð¿ÑÐµÑÑÐ½Ð½ÑÐµ Ð´ÐµÐ¹ÑÑÐ²Ð¸Ñ</h2><ul>\n<li>ÐÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ðµ ÑÐµÑÐ²Ð¸ÑÐ° Ð´Ð»Ñ Ð»ÑÐ±ÑÑ Ð¿ÑÐ¾ÑÐ¸Ð²Ð¾Ð¿ÑÐ°Ð²Ð½ÑÑ Ð´ÐµÐ¹ÑÑÐ²Ð¸Ð¹.</li>\n<li>Ð Ð°ÑÐ¿ÑÐ¾ÑÑÑÐ°Ð½ÐµÐ½Ð¸Ðµ Ð½ÐµÐ»ÐµÐ³Ð°Ð»ÑÐ½Ð¾Ð³Ð¾ ÐºÐ¾Ð½ÑÐµÐ½ÑÐ°, ÑÐ¿Ð°Ð¼Ð°, ÑÐ¸ÑÐ¸Ð½Ð³Ð° Ð¸ Ð²ÑÐµÐ´Ð¾Ð½Ð¾ÑÐ½Ð¾Ð³Ð¾ ÐºÐ¾Ð´Ð°.</li>\n<li>ÐÐµÑÐµÐ´Ð°ÑÐ° ÑÑÑÐ»ÐºÐ¸-Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸ Ð¸ ÑÑÑÑÐ½ÑÑ Ð´Ð°Ð½Ð½ÑÑ ÑÑÐµÑÑÐ¸Ð¼ Ð»Ð¸ÑÐ°Ð¼.</li>\n<li>Ð¡ÐºÐ°Ð½Ð¸ÑÐ¾Ð²Ð°Ð½Ð¸Ðµ, Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸Ð·Ð¸ÑÐ¾Ð²Ð°Ð½Ð½ÑÐµ Ð°ÑÐ°ÐºÐ¸, Ð´ÐµÐ°Ð½Ð¾Ð½Ð¸Ð¼Ð¸Ð·Ð°ÑÐ¸Ñ Ð¸ ÑÐ¾Ð·Ð´Ð°Ð½Ð¸Ðµ Ð½Ð°Ð³ÑÑÐ·ÐºÐ¸ ÑÐ²ÐµÑÑ Ð¾Ð±ÑÑÐ½Ð¾Ð³Ð¾ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ.</li>\n<li>ÐÐ±ÑÐ¾Ð´ Ð¾Ð³ÑÐ°Ð½Ð¸ÑÐµÐ½Ð¸Ð¹, ÑÑÑÐ°Ð½Ð¾Ð²Ð»ÐµÐ½Ð½ÑÑ Ð¾Ð¿ÐµÑÐ°ÑÐ¾ÑÐ¾Ð¼ ÑÐ²ÑÐ·Ð¸ Ð¸Ð»Ð¸ Ð²Ð»Ð°Ð´ÐµÐ»ÑÑÐ°Ð¼Ð¸ ÑÐµÑÐµÐ¹ Ð¸ ÑÐµÑÐ²Ð¸ÑÐ¾Ð².</li>\n<li>ÐÐµÑÐµÐ¿ÑÐ¾Ð´Ð°Ð¶Ð°, Ð¿ÐµÑÐµÑÑÑÑÐ¿ÐºÐ° Ð¸ Ð¿ÑÐ±Ð»Ð¸ÐºÐ°ÑÐ¸Ñ Ð´Ð¾ÑÑÑÐ¿Ð°.</li>\n<li>ÐÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ðµ ÑÐµÑÐ²Ð¸ÑÐ° Ð´Ð»Ñ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸Ð·Ð¸ÑÐ¾Ð²Ð°Ð½Ð½ÑÑ ÑÐ¸ÑÑÐµÐ¼ Ð¸ Ð¼Ð°ÑÑÐ¾Ð²ÑÑ ÑÐ°ÑÑÑÐ»Ð¾Ðº.</li>\n</ul></div>\n<div class="card"><h2>3. ÐÐ³ÑÐ°Ð½Ð¸ÑÐµÐ½Ð¸Ðµ ÑÐºÐ¾ÑÐ¾ÑÑÐ¸</h2><p>Ð¡ÐºÐ¾ÑÐ¾ÑÑÑ Ð¾Ð³ÑÐ°Ð½Ð¸ÑÐµÐ½Ð° Ð² ÑÐ°Ð¼ÐºÐ°Ñ ÑÐ°ÑÐ¸ÑÐ°. ÐÐ¿ÐµÑÐ°ÑÐ¾Ñ Ð²Ð¿ÑÐ°Ð²Ðµ ÑÐ½Ð¸Ð·Ð¸ÑÑ ÑÐºÐ¾ÑÐ¾ÑÑÑ Ð¸Ð»Ð¸ Ð¿ÑÐ¸Ð¾ÑÑÐ°Ð½Ð¾Ð²Ð¸ÑÑ Ð´Ð¾ÑÑÑÐ¿ Ð¿ÑÐ¸ ÑÑÑÐ¾Ð¹ÑÐ¸Ð²Ð¾Ð¼ Ð¿ÑÐµÐ²ÑÑÐµÐ½Ð¸Ð¸ Ð»Ð¸Ð¼Ð¸ÑÐ° Ð¸ ÑÐ°ÑÐ°ÐºÑÐµÑÐ½ÑÑ Ð¿ÑÐ¸Ð·Ð½Ð°ÐºÐ°Ñ Ð·Ð»Ð¾ÑÐ¿Ð¾ÑÑÐµÐ±Ð»ÐµÐ½Ð¸Ñ.</p></div>\n<div class="card"><h2>4. ÐÐ³ÑÐ°Ð½Ð¸ÑÐµÐ½Ð¸Ðµ Ð¾ÑÐ²ÐµÑÑÑÐ²ÐµÐ½Ð½Ð¾ÑÑÐ¸</h2><p>ÐÐ¿ÐµÑÐ°ÑÐ¾Ñ Ð½Ðµ Ð¾ÑÐ²ÐµÑÐ°ÐµÑ Ð·Ð° ÑÐ±ÑÑÐºÐ¸, Ð²Ð¾Ð·Ð½Ð¸ÐºÑÐ¸Ðµ Ð² ÑÐµÐ·ÑÐ»ÑÑÐ°ÑÐµ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ ÑÐµÑÐ²Ð¸ÑÐ°, Ð²ÐºÐ»ÑÑÐ°Ñ Ð½ÐµÐ´Ð¾ÑÑÑÐ¿Ð½Ð¾ÑÑÑ Ð¾ÑÐ´ÐµÐ»ÑÐ½ÑÑ ÑÐµÑÑÑÑÐ¾Ð² Ð¸ Ð¸Ð·Ð¼ÐµÐ½ÐµÐ½Ð¸Ñ ÑÐµÑÐµÐ²Ð¾Ð¹ Ð¸Ð½ÑÑÐ°ÑÑÑÑÐºÑÑÑÑ.</p></div>\n<div class="card"><h2>5. ÐÑÐ°Ð²Ð¾Ð¿ÑÐ¸Ð¼ÐµÐ½ÐµÐ½Ð¸Ðµ</h2><p>ÐÑÐ°Ð²Ð¸Ð»Ð° Ð´ÐµÐ¹ÑÑÐ²ÑÑÑ Ð² Ð¾ÑÐ½Ð¾ÑÐµÐ½Ð¸Ð¸ Ð²ÑÐµÑ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»ÐµÐ¹ ÑÐµÑÐ²Ð¸ÑÐ° Ð¸ ÑÐ²Ð»ÑÑÑÑÑ Ð¾Ð±ÑÐ·Ð°ÑÐµÐ»ÑÐ½ÑÐ¼Ð¸. ÐÐ°ÑÑÑÐµÐ½Ð¸Ðµ Ð¿ÑÐ°Ð²Ð¸Ð» ÑÐ²Ð»ÑÐµÑÑÑ Ð¾ÑÐ½Ð¾Ð²Ð°Ð½Ð¸ÐµÐ¼ Ð´Ð»Ñ Ð¿ÑÐµÐºÑÐ°ÑÐµÐ½Ð¸Ñ Ð´Ð¾ÑÑÑÐ¿Ð° Ð±ÐµÐ· Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ° Ð¾Ð¿Ð»Ð°ÑÐµÐ½Ð½Ð¾Ð³Ð¾ Ð¿ÐµÑÐ¸Ð¾Ð´Ð°, Ð° ÑÐ°ÐºÐ¶Ðµ Ð´Ð»Ñ Ð¾Ð±ÑÐ°ÑÐµÐ½Ð¸Ñ Ð² Ð¿ÑÐ°Ð²Ð¾Ð¾ÑÑÐ°Ð½Ð¸ÑÐµÐ»ÑÐ½ÑÐµ Ð¾ÑÐ³Ð°Ð½Ñ Ð² ÑÐ»ÑÑÐ°ÑÑ, Ð¿ÑÐµÐ´ÑÑÐ¼Ð¾ÑÑÐµÐ½Ð½ÑÑ Ð·Ð°ÐºÐ¾Ð½Ð¾Ð¼.</p></div>\n<small>Ð ÐµÐ´Ð°ÐºÑÐ¸Ñ Ð¾Ñ 4 Ð´ÐµÐºÐ°Ð±ÑÑ 2026 Ð³.</small>'),
-    "refund": ("Ð£ÑÐ»Ð¾Ð²Ð¸Ñ Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°", "ÐÐ¾Ð³Ð´Ð° Ð¸ ÐºÐ°Ðº Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°ÐµÑÑÑ Ð¾Ð¿Ð»Ð°ÑÐ°.", '<div class="card"><h2>ÐÐ¾Ð³Ð´Ð° Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°ÐµÑÑÑ Ð¾Ð¿Ð»Ð°ÑÐ°</h2><ul>\n<li>ÐÑÐ»Ð¸ ÑÐµÑÐ½Ð¸ÑÐµÑÐºÐ¸ Ð½ÐµÐ²Ð¾Ð·Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿ÑÐµÐ´Ð¾ÑÑÐ°Ð²Ð¸ÑÑ Ð´Ð¾ÑÑÑÐ¿ Ð¿Ð¾ Ð¿ÑÐ¸ÑÐ¸Ð½Ð°Ð¼ Ð¾Ð¿ÐµÑÐ°ÑÐ¾ÑÐ° â Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°ÐµÑÑÑ Ð½ÐµÐ¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð½ÑÐ¹ Ð¿ÐµÑÐ¸Ð¾Ð´ Ð¿ÑÐ¾Ð¿Ð¾ÑÑÐ¸Ð¾Ð½Ð°Ð»ÑÐ½Ð¾ Ð¾ÑÑÐ°ÑÐºÑ.</li>\n<li>ÐÑÐ»Ð¸ Ð´Ð¾ÑÑÑÐ¿ Ð½Ðµ Ð±ÑÐ» Ð²ÑÐ´Ð°Ð½ (Ð½Ðµ Ð²ÑÐ´Ð°Ð½Ð° ÑÑÑÐ»ÐºÐ°-Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ°, Ð½Ðµ Ð°ÐºÑÐ¸Ð²Ð¸ÑÐ¾Ð²Ð°Ð½ ÐºÐ»Ð¸ÐµÐ½Ñ) â Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°ÐµÑÑÑ Ð¿Ð¾Ð»Ð½Ð°Ñ ÑÑÐ¼Ð¼Ð°.</li>\n<li>Ð ÑÐµÑÐµÐ½Ð¸Ðµ 7 Ð´Ð½ÐµÐ¹ Ñ Ð¿ÐµÑÐ²Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÑ Ð´Ð¾ÑÑÑÐ¿ÐµÐ½ Ð²Ð¾Ð·Ð²ÑÐ°Ñ Stars Ð¿Ð¾ ÐºÐ¾Ð¼Ð°Ð½Ð´Ðµ Ð² Ð±Ð¾ÑÐµ. ÐÐ¾Ð·Ð²ÑÐ°Ñ Ð¾Ð·Ð½Ð°ÑÐ°ÐµÑ Ð¾ÑÐ·ÑÐ² Ð´Ð¾ÑÑÑÐ¿Ð°.</li>\n<li>ÐÐ¾Ð·Ð²ÑÐ°Ñ Ð¿ÑÐ¾Ð¸Ð·Ð²Ð¾Ð´Ð¸ÑÑÑ ÑÐµÐ¼ Ð¶Ðµ ÑÐ¿Ð¾ÑÐ¾Ð±Ð¾Ð¼, ÐºÐ¾ÑÐ¾ÑÑÐ¼ Ð±ÑÐ»Ð° ÑÐ¾Ð²ÐµÑÑÐµÐ½Ð° Ð¾Ð¿Ð»Ð°ÑÐ°, â Ð½Ð° Ð±Ð°Ð»Ð°Ð½Ñ Telegram Ð² Stars.</li>\n</ul></div>\n<div class="card"><h2>ÐÐ°Ðº Ð¾ÑÐ¾ÑÐ¼Ð¸ÑÑ</h2><p>ÐÐ¾Ð¼Ð°Ð½Ð´Ð° <code>/refund</code> Ð² Ð±Ð¾ÑÐµ. ÐÐ±ÑÐ°ÑÐµÐ½Ð¸Ñ Ð¿ÑÐ¸Ð½Ð¸Ð¼Ð°ÑÑÑÑ Ð² ÑÐµÑÐµÐ½Ð¸Ðµ 24 ÑÐ°ÑÐ¾Ð² Ñ Ð¼Ð¾Ð¼ÐµÐ½ÑÐ° Ð¾Ð¿Ð»Ð°ÑÑ Ð¸ Ð² ÑÐµÑÐµÐ½Ð¸Ðµ 7 Ð´Ð½ÐµÐ¹ Ñ Ð¿ÐµÑÐ²Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÑ. Ð Ð¾Ð±ÑÐ°ÑÐµÐ½Ð¸Ð¸ ÑÐºÐ°Ð¶Ð¸ÑÐµ ÑÐ°ÑÐ¸Ñ Ð¸ Ð´Ð°ÑÑ Ð¾Ð¿Ð»Ð°ÑÑ â Ð±Ð¾Ñ Ð¿Ð¾Ð´ÑÑÐ°Ð²Ð¸Ñ Ð´Ð°Ð½Ð½ÑÐµ ÑÐ°Ð¼.</p></div>\n<div class="card"><h2>Ð§ÐµÐºÐ¸</h2><p>ÐÐ¿ÐµÑÐ°ÑÐ¾Ñ Ð¿ÑÐ¸Ð¼ÐµÐ½ÑÐµÑ ÑÐµÐ¶Ð¸Ð¼ ÐÐÐ (Ð½Ð°Ð»Ð¾Ð³ Ð½Ð° Ð¿ÑÐ¾ÑÐµÑÑÐ¸Ð¾Ð½Ð°Ð»ÑÐ½ÑÐ¹ Ð´Ð¾ÑÐ¾Ð´). Ð§ÐµÐº ÑÐ¾ÑÐ¼Ð¸ÑÑÐµÑÑÑ Ð¿Ð¾ Ð·Ð°Ð¿ÑÐ¾ÑÑ Ð² Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÑ Ð¸ Ð²ÑÐ´Ð°ÑÑÑÑ Ð½Ð° ÑÐ¾Ñ Ð¶Ðµ Telegram-Ð°ÐºÐºÐ°ÑÐ½Ñ, Ñ ÐºÐ¾ÑÐ¾ÑÐ¾Ð³Ð¾ Ð¿ÑÐ¾Ð¸Ð·Ð²ÐµÐ´ÐµÐ½Ð° Ð¾Ð¿Ð»Ð°ÑÐ°.</p></div>\n<div class="card"><h2>Ð¡ÑÐ¾ÐºÐ¸</h2><p>ÐÐ¾Ð·Ð²ÑÐ°Ñ Stars Ð¾Ð±ÑÐ°Ð±Ð°ÑÑÐ²Ð°ÐµÑÑÑ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸ Ð² ÑÐµÑÐµÐ½Ð¸Ðµ 24 ÑÐ°ÑÐ¾Ð² Ñ Ð¼Ð¾Ð¼ÐµÐ½ÑÐ° Ð¾Ð±ÑÐ°ÑÐµÐ½Ð¸Ñ. ÐÐ¾Ð¿ÑÐ¾ÑÑ Ð¿Ð¾ ÑÐ¶Ðµ Ð²Ð¾Ð·Ð²ÑÐ°ÑÑÐ½Ð½ÑÐ¼ Ð¿Ð»Ð°ÑÐµÐ¶Ð°Ð¼ â ÑÐµÑÐµÐ· Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÑ Ð² Ð±Ð¾ÑÐµ.</p></div>\n<small>Ð ÐµÐ´Ð°ÐºÑÐ¸Ñ Ð¾Ñ 4 Ð´ÐµÐºÐ°Ð±ÑÑ 2026 Ð³.</small>'),
-    "support": ("ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°", "ÐÐ°Ðº Ð¾Ð±ÑÐ°ÑÐ¸ÑÑÑÑ Ð¸ ÑÑÐ¾ Ð¿ÑÐ¸Ð»Ð¾Ð¶Ð¸ÑÑ.", '<div class="card"><h2>ÐÐ°Ðº Ð¾Ð±ÑÐ°ÑÐ¸ÑÑÑÑ</h2><p>ÐÐ¾Ð¼Ð°Ð½Ð´Ð° <code>/support</code> Ð² Ð±Ð¾ÑÐµ @zashishchenny_dostup_bot. ÐÑÐ²ÐµÑ Ð¿ÑÐ¸ÑÐ¾Ð´Ð¸Ñ Ð² ÑÐ¾Ñ Ð¶Ðµ ÑÐ°Ñ.</p></div>\n<div class="card"><h2>Ð§Ð°ÑÑÑÐµ Ð²Ð¾Ð¿ÑÐ¾ÑÑ</h2><ul>\n<li><b>ÐÐµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐ°ÐµÑÑÑ</b> â Ð²ÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµ Â«ÐÑÐ¾Ð²ÐµÑÐ¸ÑÑÂ» Ð² Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸, Ð²ÐºÐ»Ð°Ð´ÐºÐ° Â«Ð£ÑÐ¸Ð»Ð¸ÑÑÂ», Ð¸ Ð¿ÑÐ¸ÑÐ»Ð¸ÑÐµ ÑÐµÐ·ÑÐ»ÑÑÐ°Ñ.</li>\n<li><b>ÐÑÐ¸Ð±ÐºÐ° Â«ÐÐµÑ ÑÐ²ÑÐ·Ð¸ Ñ ÑÐµÑÐ²ÐµÑÐ¾Ð¼: timeoutÂ»</b> â ÑÑÐ¾ Ð¼Ð¾Ð±Ð¸Ð»ÑÐ½Ð°Ñ ÑÐµÑÑ, Ð° Ð½Ðµ ÑÐµÑÐ²Ð¸Ñ: ÐºÐ»Ð¸ÐµÐ½Ñ Ð¿Ð¾Ð²ÑÐ¾ÑÑÐµÑ Ð·Ð°Ð¿ÑÐ¾Ñ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸, Ð¿Ð¾Ð²ÑÐ¾ÑÐ¸ÑÐµ ÑÐµÑÐµÐ· Ð¼Ð¸Ð½ÑÑÑ Ð¸Ð»Ð¸ ÑÐ¼ÐµÐ½Ð¸ÑÐµ ÑÐµÑÑ.</li>\n<li><b>ÐÐ´Ð½Ð¾Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð¾ Ñ Ð´ÑÑÐ³Ð¸Ð¼ VPN</b> â Android ÑÐ°Ð·ÑÐµÑÐ°ÐµÑ ÑÐ¾Ð»ÑÐºÐ¾ Ð¾Ð´Ð¸Ð½ VPN: Ð¾ÑÐºÐ»ÑÑÐ¸ÑÐµ Proton VPN Ð¸ Ð´ÑÑÐ³Ð¸Ðµ ÐºÐ»Ð¸ÐµÐ½ÑÑ.</li>\n<li><b>ÐÐµ Ð¾ÑÐºÑÑÐ²Ð°ÐµÑÑÑ Telegram</b> â ÑÐ½Ð°ÑÐ°Ð»Ð° Ð²ÐºÐ»ÑÑÐ¸ÑÐµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ð² Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸, Ð·Ð°ÑÐµÐ¼ Ð¾ÑÐºÑÑÐ²Ð°Ð¹ÑÐµ Telegram.</li>\n<li><b>ÐÑÐ¾Ð¿Ð°Ð» Ð´Ð¾ÑÑÑÐ¿</b> â ÐºÐ¾Ð¼Ð°Ð½Ð´Ð° <code>/my</code> Ð¿Ð¾ÐºÐ°Ð·ÑÐ²Ð°ÐµÑ ÑÐµÐºÑÑÐ¸Ð¹ Ð¿ÐµÑÐ¸Ð¾Ð´ Ð¸ ÑÑÐ°ÑÑÑ.</li>\n<li><b>ÐÐ¾Ð·Ð²ÑÐ°Ñ</b> â ÐºÐ¾Ð¼Ð°Ð½Ð´Ð° <code>/refund</code>, ÑÑÐ»Ð¾Ð²Ð¸Ñ Ð½Ð° ÑÑÑÐ°Ð½Ð¸ÑÐµ Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°.</li>\n</ul></div>\n<div class="card"><h2>Ð§ÑÐ¾ Ð¿ÑÐ¸Ð»Ð¾Ð¶Ð¸ÑÑ Ðº Ð¾Ð±ÑÐ°ÑÐµÐ½Ð¸Ñ</h2><ul>\n<li>Ð¢ÐµÐºÑÑ Ð¾ÑÐ¸Ð±ÐºÐ¸ Ð¸Ð· Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ñ.</li>\n<li>Ð ÐµÐ·ÑÐ»ÑÑÐ°Ñ ÐºÐ¾Ð¼Ð°Ð½Ð´Ñ <code>/status</code> Ð² Ð±Ð¾ÑÐµ.</li>\n<li>Ð¢ÐµÐºÑÑ ÐºÐ¾Ð¼Ð°Ð½Ð´Ñ <code>/speed</code> â ÑÐ¾ ÑÐ¿Ð¸ÑÐºÐ¾Ð¼ Ð·Ð°Ð´ÐµÑÐ¶ÐµÐº Ð´Ð¾ ÑÐ·Ð»Ð¾Ð².</li>\n</ul><p>ÐÐµ Ð¿ÑÐ¸ÑÑÐ»Ð°Ð¹ÑÐµ Ð¿Ð°ÑÐ¾Ð»Ð¸, ÐºÐ¾Ð´Ñ Ð¸ ÑÐ¾Ð´ÐµÑÐ¶Ð¸Ð¼Ð¾Ðµ Ð²Ð°ÑÐ¸Ñ Ð¿ÐµÑÐµÐ¿Ð¸ÑÐ¾Ðº â Ð¾Ð¿ÐµÑÐ°ÑÐ¾Ñ Ð¸Ñ Ð½Ðµ Ð·Ð°Ð¿ÑÐ°ÑÐ¸Ð²Ð°ÐµÑ.</p></div>\n<small>Ð ÐµÐ´Ð°ÐºÑÐ¸Ñ Ð¾Ñ 4 Ð´ÐµÐºÐ°Ð±ÑÑ 2026 Ð³.</small>'),
-    "reqs": ("Ð ÐµÐºÐ²Ð¸Ð·Ð¸ÑÑ Ð¸ÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ", "ÐÑÐ¾ Ð¾ÐºÐ°Ð·ÑÐ²Ð°ÐµÑ ÑÑÐ»ÑÐ³Ñ Ð¸ ÐºÐ°Ðº Ñ Ð½Ð¸Ð¼ ÑÐ²ÑÐ·Ð°ÑÑÑÑ.", '<div class="card"><h2>ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ</h2><p>__OPERATOR__</p><p>Ð ÐµÐ¶Ð¸Ð¼ Ð½Ð°Ð»Ð¾Ð³Ð¾Ð¾Ð±Ð»Ð¾Ð¶ÐµÐ½Ð¸Ñ: ÐÐÐ (Ð½Ð°Ð»Ð¾Ð³ Ð½Ð° Ð¿ÑÐ¾ÑÐµÑÑÐ¸Ð¾Ð½Ð°Ð»ÑÐ½ÑÐ¹ Ð´Ð¾ÑÐ¾Ð´). ÐÐÐ: __INN__</p></div>\n<div class="card"><h2>Ð¡Ð²ÑÐ·Ñ</h2><p>ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ° â ÑÐµÑÐµÐ· Ð±Ð¾Ñ @zashishchenny_dostup_bot (ÐºÐ¾Ð¼Ð°Ð½Ð´Ð° /support). ÐÑÐ¸ÑÐ¸Ð°Ð»ÑÐ½ÑÐ¹ ÐºÐ°Ð½Ð°Ð» â @zashishchenny_dostup_official.</p></div>\n<div class="card"><h2>ÐÐ¾ÐºÑÐ¼ÐµÐ½ÑÑ ÑÐµÑÐ²Ð¸ÑÐ°</h2><ul>\n<li><a href="/offer">ÐÑÐµÑÑÐ° Ð¸ Ð¿ÑÐ°Ð²Ð¸Ð»Ð° Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ</a></li>\n<li><a href="/privacy">ÐÐ¾Ð»Ð¸ÑÐ¸ÐºÐ° Ð¾Ð±ÑÐ°Ð±Ð¾ÑÐºÐ¸ Ð¿ÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½ÑÑ Ð´Ð°Ð½Ð½ÑÑ</a></li>\n<li><a href="/aup">ÐÑÐ°Ð²Ð¸Ð»Ð° Ð´Ð¾Ð¿ÑÑÑÐ¸Ð¼Ð¾Ð³Ð¾ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ</a></li>\n<li><a href="/refund">Ð£ÑÐ»Ð¾Ð²Ð¸Ñ Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°</a></li>\n<li><a href="/support">ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°</a></li>\n<li><a href="/status">Ð¡Ð¾ÑÑÐ¾ÑÐ½Ð¸Ðµ ÑÐµÑÐ²ÐµÑÐ¾Ð²</a></li>\n</ul></div>\n<small>Ð ÐµÐ´Ð°ÐºÑÐ¸Ñ Ð¾Ñ 4 Ð´ÐµÐºÐ°Ð±ÑÑ 2026 Ð³.</small>'),
+    "privacy": ("Политика обработки персональных данных", "Какие данные обрабатывает сервис и как их удалить.", '<div class="card"><h2>1. Какие данные обрабатываются</h2><ul>\n<li>Идентификатор Telegram (Telegram ID), имя пользователя при наличии.</li>\n<li>Идентификатор подключения (device token) и технический идентификатор установки.</li>\n<li>Даты начала и окончания оплаченного периода, тариф, сумма оплаты в Stars.</li>\n<li>Обезличенная техническая статистика подключений: время, узел, результат.</li>\n</ul></div>\n<div class="card"><h2>2. Цели обработки</h2><ul>\n<li>Выдача и сопровождение доступа к сервису.</li>\n<li>Обработка оплаты, возвратов и выдача чека.</li>\n<li>Техническая поддержка и диагностика качества соединения.</li>\n</ul></div>\n<div class="card"><h2>3. Содержимое трафика</h2><p>Содержимое передаваемых данных, посещаемые сайты, сообщения и содержимое файлов не просматриваются, не логируются и не сохраняются. Обрабатываются только технические метаданные соединения, необходимые для маршрутизации.</p></div>\n<div class="card"><h2>4. Передача третьим лицам</h2><p>Данные не продаются и не передаются третьим лицам, кроме случаев, предусмотренных законом, а также инфраструктурным поставщикам в объёме, необходимом для работы сервиса (хостинг, платёжная система Telegram).</p></div>\n<div class="card"><h2>5. Сроки хранения</h2><ul>\n<li>Данные о платежах — в течение сроков, установленных законодательством о бухгалтерском и налоговом учёте.</li>\n<li>Технические идентификаторы подключения — до момента удаления учётной записи или 12 месяцев после последней активности.</li>\n<li>Журналы обращений в поддержку — до 12 месяцев.</li></ul></div>\n<div class="card"><h2>6. Права пользователя</h2><p>Пользователь вправе запросить сведения об обработке, потребовать удаления данных, отозвать согласие на рассылки, а также отказаться от договора с возвратом. Запросы направляются через бот в разделе поддержки.</p></div>\n<div class="card"><h2>7. Согласие на рассылки</h2><p>Информационные сообщения о состоянии сервиса и новых версиях клиента приходят по подписке в канале. Персональные рекламные рассылки не используются. Согласие на любые отдельные рассылки запрашивается явно и отзывается в любой момент.</p></div>\n<div class="card"><h2>8. Изменения</h2><p>Новая редакция публикуется по этой ссылке и действует с момента публикации. Продолжение использования сервиса означает согласие с новой редакцией.</p></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+    "aup": ("Правила допустимого использования", "Условия использования сервиса.", '<div class="card"><h2>1. Назначение сервиса</h2><p>Сервис предоставляет персональное шифрованное подключение к серверам оператора для защиты трафика в публичных сетях.</p></div>\n<div class="card"><h2>2. Запрещённые действия</h2><ul>\n<li>Использование сервиса для любых противоправных действий.</li>\n<li>Распространение нелегального контента, спама, фишинга и вредоносного кода.</li>\n<li>Передача ссылки-подписки и учётных данных третьим лицам.</li>\n<li>Сканирование, автоматизированные атаки, деанонимизация и создание нагрузки сверх обычного использования.</li>\n<li>Обход ограничений, установленных оператором связи или владельцами сетей и сервисов.</li>\n<li>Перепродажа, переуступка и публикация доступа.</li>\n<li>Использование сервиса для автоматизированных систем и массовых рассылок.</li>\n</ul></div>\n<div class="card"><h2>3. Ограничение скорости</h2><p>Скорость ограничена в рамках тарифа. Оператор вправе снизить скорость или приостановить доступ при устойчивом превышении лимита и характерных признаках злоупотребления.</p></div>\n<div class="card"><h2>4. Ограничение ответственности</h2><p>Оператор не отвечает за убытки, возникшие в результате использования сервиса, включая недоступность отдельных ресурсов и изменения сетевой инфраструктуры.</p></div>\n<div class="card"><h2>5. Правоприменение</h2><p>Правила действуют в отношении всех пользователей сервиса и являются обязательными. Нарушение правил является основанием для прекращения доступа без возврата оплаченного периода, а также для обращения в правоохранительные органы в случаях, предусмотренных законом.</p></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+    "refund": ("Условия возврата", "Когда и как возвращается оплата.", '<div class="card"><h2>Когда возвращается оплата</h2><ul>\n<li>Если технически невозможно предоставить доступ по причинам оператора — возвращается неиспользованный период пропорционально остатку.</li>\n<li>Если доступ не был выдан (не выдана ссылка-подписка, не активирован клиент) — возвращается полная сумма.</li>\n<li>В течение 7 дней с первой оплаты доступен возврат Stars по команде в боте. Возврат означает отзыв доступа.</li>\n<li>Возврат производится тем же способом, которым была совершена оплата, — на баланс Telegram в Stars.</li>\n</ul></div>\n<div class="card"><h2>Как оформить</h2><p>Команда <code>/refund</code> в боте. Обращения принимаются в течение 24 часов с момента оплаты и в течение 7 дней с первой оплаты. В обращении укажите тариф и дату оплаты — бот подставит данные сам.</p></div>\n<div class="card"><h2>Чеки</h2><p>Оператор применяет режим НПД (налог на профессиональный доход). Чек формируется по запросу в поддержку и выдаётся на тот же Telegram-аккаунт, с которого произведена оплата.</p></div>\n<div class="card"><h2>Сроки</h2><p>Возврат Stars обрабатывается автоматически в течение 24 часов с момента обращения. Вопросы по уже возвращённым платежам — через поддержку в боте.</p></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+    "support": ("Поддержка", "Как обратиться и что приложить.", '<div class="card"><h2>Как обратиться</h2><p>Команда <code>/support</code> в боте @zashishchenny_dostup_bot. Ответ приходит в тот же чат.</p></div>\n<div class="card"><h2>Частые вопросы</h2><ul>\n<li><b>Не подключается</b> — выполните «Проверить» в приложении, вкладка «Утилиты», и пришлите результат.</li>\n<li><b>Ошибка «Нет связи с сервером: timeout»</b> — это мобильная сеть, а не сервис: клиент повторяет запрос автоматически, повторите через минуту или смените сеть.</li>\n<li><b>Одновременно с другим VPN</b> — Android разрешает только один VPN: отключите Proton VPN и другие клиенты.</li>\n<li><b>Не открывается Telegram</b> — сначала включите подключение в приложении, затем открывайте Telegram.</li>\n<li><b>Пропал доступ</b> — команда <code>/my</code> показывает текущий период и статус.</li>\n<li><b>Возврат</b> — команда <code>/refund</code>, условия на странице возврата.</li>\n</ul></div>\n<div class="card"><h2>Что приложить к обращению</h2><ul>\n<li>Текст ошибки из приложения.</li>\n<li>Результат команды <code>/status</code> в боте.</li>\n<li>Текст команды <code>/speed</code> — со списком задержек до узлов.</li>\n</ul><p>Не присылайте пароли, коды и содержимое ваших переписок — оператор их не запрашивает.</p></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
+    "reqs": ("Реквизиты исполнителя", "Кто оказывает услугу и как с ним связаться.", '<div class="card"><h2>Исполнитель</h2><p>__OPERATOR__</p><p>Режим налогообложения: НПД (налог на профессиональный доход). ИНН: __INN__</p></div>\n<div class="card"><h2>Связь</h2><p>Поддержка — через бот @zashishchenny_dostup_bot (команда /support). Официальный канал — @zashishchenny_dostup_official.</p></div>\n<div class="card"><h2>Документы сервиса</h2><ul>\n<li><a href="/offer">Оферта и правила использования</a></li>\n<li><a href="/privacy">Политика обработки персональных данных</a></li>\n<li><a href="/aup">Правила допустимого использования</a></li>\n<li><a href="/refund">Условия возврата</a></li>\n<li><a href="/support">Поддержка</a></li>\n<li><a href="/status">Состояние серверов</a></li>\n</ul></div>\n<small>Редакция от 4 декабря 2026 г.</small>'),
 }
 
 DOC_CSS = '<style>\n:root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}\n*{box-sizing:border-box}\nbody{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}\n.wrap{max-width:680px;margin:0 auto;padding:28px 20px 64px}\nh1{font-size:25px;margin:0 0 6px}.lead{color:var(--mut);margin:0 0 22px}\n.card{background:var(--card);border:1px solid #232733;border-radius:14px;padding:18px;margin:0 0 14px}\n.card h2{font-size:17px;margin:0 0 8px}\n.card p{margin:0 0 10px;color:#c6cad1;font-size:15px}\n.card ul,.card ol{margin:6px 0;padding-left:20px;color:#c6cad1;font-size:15px}\n.card li{margin:4px 0}\na{color:var(--acc)}.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:13px;border-radius:11px;margin:12px 0 0;font-weight:600}\nsmall{color:var(--mut)}\n</style>'
 
 
 def doc_page_html(title, lead, body):
-    """ÐÐ´Ð¸Ð½ÑÐ¹ ÑÐ°Ð±Ð»Ð¾Ð½ ÑÑÑÐ°Ð½Ð¸ÑÑ Ð´Ð¾ÐºÑÐ¼ÐµÐ½ÑÐ° (Ð¿Ð¾Ð»Ð¸ÑÐ¸ÐºÐ°, AUP, Ð²Ð¾Ð·Ð²ÑÐ°Ñ, Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÐ°, ÑÐµÐºÐ²Ð¸Ð·Ð¸ÑÑ)."""
+    """Единый шаблон страницы документа (политика, AUP, возврат, поддержка, реквизиты)."""
     return ('<!doctype html><html lang="ru"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<title>' + title + ' â ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</title>' + DOC_CSS +
+            '<title>' + title + ' — Защищённый доступ</title>' + DOC_CSS +
             '</head><body><div class="wrap">'
             '<h1>' + title + '</h1><p class="lead">' + lead + '</p>' + body +
-            '<a class="btn" href="https://t.me/zashishchenny_dostup_bot">Ð Ð±Ð¾ÑÑ</a>'
+            '<a class="btn" href="https://t.me/zashishchenny_dostup_bot">К боту</a>'
             '</div></body></html>')
 
 
-OPERATOR_NAME = os.getenv("OPERATOR_NAME", "Ð¡Ð°Ð¼Ð¾Ð·Ð°Ð½ÑÑÑÐ¹ Ð¸ÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ")
-OPERATOR_INN = os.getenv("OPERATOR_INN", "ÑÐºÐ°Ð·Ð°Ð½ Ð² Ð±Ð¾ÑÐµ")
+OPERATOR_NAME = os.getenv("OPERATOR_NAME", "Самозанятый исполнитель")
+OPERATOR_INN = os.getenv("OPERATOR_INN", "указан в боте")
 
 
 def _doc_page(key):
@@ -1451,7 +1452,7 @@ async def landing(request):
 OPEN_CLIENT_HTML = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ÐÐ¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ð² Ð¾Ð´Ð½Ð¾ Ð½Ð°Ð¶Ð°ÑÐ¸Ðµ â ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</title>
+<title>Подключение в одно нажатие — Защищённый доступ</title>
 <style>
 :root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21;--ok:#3ddc97}
 *{box-sizing:border-box}
@@ -1473,44 +1474,44 @@ code{background:#0b0d11;padding:4px 8px;border-radius:6px;font-size:13px;word-br
 hr{border:0;border-top:1px solid #232733;margin:16px 0}
 .store{display:inline-block;margin:4px 8px 4px 0;background:#232733;color:var(--fg);text-decoration:none;padding:9px 14px;border-radius:10px;font-size:14px}
 </style></head><body><div class="wrap">
-<h1>Ð¡Ð½Ð°ÑÐ°Ð»Ð° Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ â Ð¿Ð¾ÑÐ¾Ð¼ Ð¸Ð½ÑÐµÑÐ½ÐµÑ</h1>
-<p class="lead">Ð£ÑÑÐ°Ð½Ð¾Ð²Ð¸ÑÐµ Ð¾ÑÐ´ÐµÐ»ÑÐ½ÑÐ¹ VPN-ÐºÐ»Ð¸ÐµÐ½Ñ, Ð¸Ð¼Ð¿Ð¾ÑÑÐ¸ÑÑÐ¹ÑÐµ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ Ð¸ Ð²ÐºÐ»ÑÑÐ¸ÑÐµ Ð·Ð°ÑÐ¸ÑÑÐ½Ð½Ð¾Ðµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ. Ð¢ÑÐ°ÑÐ¸Ðº Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¹ Ð¿Ð¾Ð¹Ð´ÑÑ ÑÐµÑÐµÐ· ÑÐµÑÐ²ÐµÑÑ ÑÐµÑÐ²Ð¸ÑÐ°.</p>
+<h1>Сначала приложение — потом интернет</h1>
+<p class="lead">Установите отдельный VPN-клиент, импортируйте подписку и включите защищённое подключение. Трафик приложений пойдёт через серверы сервиса.</p>
 
 <div class="card" id="own-android">
-<h2>1. Android: Ð½Ð°Ñ ÐºÐ»Ð¸ÐµÐ½Ñ</h2>
-<p>Ð Ð½ÑÐ¼ ÑÐ¶Ðµ Ð²ÑÑÑÐ¾ÐµÐ½Ñ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ°Ñ Ð¿ÑÐ¾Ð²ÐµÑÐºÐ° Ð¸ Ð²ÑÐ±Ð¾Ñ ÑÐ°Ð±Ð¾ÑÐµÐ³Ð¾ Ð¼Ð°ÑÑÑÑÑÐ°. ÐÐ¸ÑÐµÐ³Ð¾ Ð¸Ð¼Ð¿Ð¾ÑÑÐ¸ÑÐ¾Ð²Ð°ÑÑ Ð²ÑÑÑÐ½ÑÑ Ð½Ðµ Ð½ÑÐ¶Ð½Ð¾.</p>
-<a class="btn ok" href="/download">Ð¡ÐºÐ°ÑÐ°ÑÑ Â«ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿Â» 1.0.9</a>
+<h2>1. Android: наш клиент</h2>
+<p>В нём уже встроены автоматическая проверка и выбор рабочего маршрута. Ничего импортировать вручную не нужно.</p>
+<a class="btn ok" href="/download">Скачать «Защищённый доступ» 1.0.9</a>
 </div>
 <div class="card">
-<h2>ÐÑÑÐ³Ð¸Ðµ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð°</h2>
-<p>ÐÐ»Ñ iPhone Ð¸ ÑÐµÐ·ÐµÑÐ²Ð½Ð¾Ð³Ð¾ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ Ð²ÑÐ±ÐµÑÐ¸ÑÐµ ÑÐ¾Ð²Ð¼ÐµÑÑÐ¸Ð¼ÑÐ¹ ÐºÐ»Ð¸ÐµÐ½Ñ:</p>
+<h2>Другие устройства</h2>
+<p>Для iPhone и резервного подключения выберите совместимый клиент:</p>
 <div id="stores"></div>
 </div>
 
 <div class="card">
-<h2>2. ÐÐ¼Ð¿Ð¾ÑÑÐ¸ÑÑÐ¹ÑÐµ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ</h2>
-<p>ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¾ÑÐºÑÐ¾ÐµÑÑÑ Ð² Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸ ÑÐ¶Ðµ Ñ Ð½Ð°ÑÐ¸Ð¼ ÑÐµÑÐ²ÐµÑÐ¾Ð¼. ÐÑÑÐ°Ð½ÐµÑÑÑ Ð¿Ð¾Ð´ÑÐ²ÐµÑÐ´Ð¸ÑÑ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ.</p>
-<a class="btn ok" id="tap" href="#">ÐÐ¾Ð´ÐºÐ»ÑÑÐ¸ÑÑ</a>
-<a class="btn ghost" id="alt" href="#">ÐÑÑÐ³Ð¾Ð¹ ÐºÐ»Ð¸ÐµÐ½Ñ / Ð²ÑÑÐ°Ð²Ð¸ÑÑ Ð²ÑÑÑÐ½ÑÑ</a>
+<h2>2. Импортируйте подписку</h2>
+<p>Подписка откроется в приложении уже с нашим сервером. Останется подтвердить подключение.</p>
+<a class="btn ok" id="tap" href="#">Подключить</a>
+<a class="btn ghost" id="alt" href="#">Другой клиент / вставить вручную</a>
 <p class="note" id="hint"></p>
 </div>
 
 <div class="card">
-<h2>ÐÑÐ»Ð¸ Ð½Ð¸ÑÐµÐ³Ð¾ Ð½Ðµ Ð¾ÑÐºÑÑÐ»Ð¾ÑÑ</h2>
-<p>Ð¡ÐºÐ¾Ð¿Ð¸ÑÑÐ¹ÑÐµ Ð¿ÑÑÐ¼ÑÑ ÑÑÑÐ»ÐºÑ Ð¸ Ð²ÑÑÐ°Ð²ÑÑÐµ Ð² ÐºÐ»Ð¸ÐµÐ½Ñ Ð² ÑÐ°Ð·Ð´ÐµÐ»Ðµ &laquo;ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ¸&raquo; &rarr; &laquo;+&raquo; &rarr; &laquo;ÐÐ¾ ÑÑÑÐ»ÐºÐµ&raquo;:</p>
+<h2>Если ничего не открылось</h2>
+<p>Скопируйте прямую ссылку и вставьте в клиент в разделе &laquo;Подписки&raquo; &rarr; &laquo;+&raquo; &rarr; &laquo;По ссылке&raquo;:</p>
 <code id="sub"></code>
-<p style="margin-top:12px" class="note">Ð¡ÑÑÐ»ÐºÐ° ÑÐ°Ð±Ð¾ÑÐ°ÐµÑ Ð¸ Ð±ÐµÐ· Telegram &mdash; ÑÑÐ¾ Ð¾Ð±ÑÑÐ½ÑÐ¹ HTTPS-Ð°Ð´ÑÐµÑ.</p>
+<p style="margin-top:12px" class="note">Ссылка работает и без Telegram &mdash; это обычный HTTPS-адрес.</p>
 </div>
 
 <div class="card">
-<h2>ÐÐ¾ÑÑÐ´Ð¾Ðº Ð´ÐµÐ¹ÑÑÐ²Ð¸Ð¹</h2>
+<h2>Порядок действий</h2>
 <ol class="steps">
-<li>ÐÐºÐ»ÑÑÐ¸ÑÐµ VPN Ð² Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸ Ð¸ Ð´Ð¾Ð¶Ð´Ð¸ÑÐµÑÑ ÑÐ¾ÐµÐ´Ð¸Ð½ÐµÐ½Ð¸Ñ.</li>
-<li>Ð¢Ð¾Ð»ÑÐºÐ¾ Ð¿Ð¾ÑÐ»Ðµ ÑÑÐ¾Ð³Ð¾ Ð¾ÑÐºÑÑÐ²Ð°Ð¹ÑÐµ Telegram &mdash; ÑÐ°Ðº ÑÐ½Ð¸Ð¼Ð°ÐµÑÑÑ &laquo;Ð·Ð°Ð¼ÐºÐ½ÑÑÑÐ¹ ÐºÑÑÐ³&raquo;, ÐºÐ¾Ð³Ð´Ð° Ð±ÐµÐ· VPN Telegram Ð½Ðµ Ð³ÑÑÐ·Ð¸ÑÑÑ.</li>
-<li>Ð Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐµ ÐµÑÑÑ ÑÐ°Ð·Ð½ÑÐµ ÑÐµÑÐ²ÐµÑÑ, Ð¿Ð¾ÑÑÑ Ð¸ Ð¿ÑÐ¾ÑÐ¾ÐºÐ¾Ð»Ñ. ÐÑÐ»Ð¸ Ð¾Ð´Ð¸Ð½ Ð¼Ð°ÑÑÑÑÑ Ð¾Ð³ÑÐ°Ð½Ð¸ÑÐµÐ½ ÑÐµÑÑÑ, Ð²ÑÐ±ÐµÑÐ¸ÑÐµ ÑÐ»ÐµÐ´ÑÑÑÐ¸Ð¹ Ð´Ð¾ÑÑÑÐ¿Ð½ÑÐ¹ Ð² ÐºÐ»Ð¸ÐµÐ½ÑÐµ.</li>
+<li>Включите VPN в приложении и дождитесь соединения.</li>
+<li>Только после этого открывайте Telegram &mdash; так снимается &laquo;замкнутый круг&raquo;, когда без VPN Telegram не грузится.</li>
+<li>В подписке есть разные серверы, порты и протоколы. Если один маршрут ограничен сетью, выберите следующий доступный в клиенте.</li>
 </ol>
 <hr>
-<p class="note">Ð¡Ð¾ÑÑÐ¾ÑÐ½Ð¸Ðµ ÑÐµÑÐ²ÐµÑÐ¾Ð² Ð¸ Ð·Ð°Ð´ÐµÑÐ¶ÐºÑ Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿ÑÐ¾Ð²ÐµÑÐ¸ÑÑ ÐºÐ¾Ð¼Ð°Ð½Ð´Ð¾Ð¹ /status Ð² Ð±Ð¾ÑÐµ. ÐÐ¿Ð»Ð°ÑÐ° &mdash; Telegram Stars, Ð±ÐµÐ· Ð±Ð°Ð½ÐºÐ¾Ð²ÑÐºÐ¸Ñ ÐºÐ°ÑÑ.</p>
+<p class="note">Состояние серверов и задержку можно проверить командой /status в боте. Оплата &mdash; Telegram Stars, без банковских карт.</p>
 </div>
 
 <script>
@@ -1520,17 +1521,17 @@ var isIOS=/iphone|ipad|ipod/.test(UA)||(/macintosh/.test(UA)&&navigator.maxTouch
 var isAndroid=/android/.test(UA);
 var enc=encodeURIComponent;
 var links=[
- {n:"v2rayNG",p:"android",scheme:"v2rayng://install-sub/?url="+enc(SUB)+"%23"+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿"),store:"https://github.com/2dust/v2rayNG/releases"},
+ {n:"v2rayNG",p:"android",scheme:"v2rayng://install-sub/?url="+enc(SUB)+"%23"+enc("Защищённый доступ"),store:"https://github.com/2dust/v2rayNG/releases"},
  {n:"Happ",p:"android",scheme:"happ://add/"+SUB,store:"https://github.com/happ-proxy/happ-android/releases"},
- {n:"Karing",p:"android",scheme:"karing://import-config?url="+enc(SUB)+"%23"+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿"),store:"https://play.google.com/store/apps/details?id=me.zhanghai.android.files"},
- {n:"Hiddify",p:"android",scheme:"hiddify://import/"+enc(SUB)+"%23"+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿"),store:"https://play.google.com/store/apps/details?id=ir.towera.marzban"},
- {n:"NekoBox",p:"android",scheme:"sn://subscription?url="+enc(SUB)+"&name="+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿"),store:""},
- {n:"sing-box",p:"android",scheme:"sing-box://import-remote-profile?url="+enc(SUB)+"%23"+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿"),store:""},
- {n:"Streisand",p:"ios",scheme:"streisand://import/"+enc(SUB)+"%23"+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿"),store:"https://apps.apple.com/app/streisand/id6458534992"},
- {n:"V2Box",p:"ios",scheme:"v2box://install-sub?url="+enc(SUB)+"&name="+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿")+"&lock=true",store:"https://apps.apple.com/app/v2box/id1585116522"},
+ {n:"Karing",p:"android",scheme:"karing://import-config?url="+enc(SUB)+"%23"+enc("Защищённый доступ"),store:"https://play.google.com/store/apps/details?id=me.zhanghai.android.files"},
+ {n:"Hiddify",p:"android",scheme:"hiddify://import/"+enc(SUB)+"%23"+enc("Защищённый доступ"),store:"https://play.google.com/store/apps/details?id=ir.towera.marzban"},
+ {n:"NekoBox",p:"android",scheme:"sn://subscription?url="+enc(SUB)+"&name="+enc("Защищённый доступ"),store:""},
+ {n:"sing-box",p:"android",scheme:"sing-box://import-remote-profile?url="+enc(SUB)+"%23"+enc("Защищённый доступ"),store:""},
+ {n:"Streisand",p:"ios",scheme:"streisand://import/"+enc(SUB)+"%23"+enc("Защищённый доступ"),store:"https://apps.apple.com/app/streisand/id6458534992"},
+ {n:"V2Box",p:"ios",scheme:"v2box://install-sub?url="+enc(SUB)+"&name="+enc("Защищённый доступ")+"&lock=true",store:"https://apps.apple.com/app/v2box/id1585116522"},
  {n:"Happ",p:"ios",scheme:"happ://add/"+SUB,store:"https://apps.apple.com/app/happ/id1446620672"},
- {n:"sing-box",p:"ios",scheme:"sing-box://import-remote-profile?url="+enc(SUB)+"%23"+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿"),store:""},
- {n:"Karing",p:"ios",scheme:"karing://import-config?url="+enc(SUB)+"%23"+enc("ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿"),store:"https://apps.apple.com/app/karing/id1467744283"}
+ {n:"sing-box",p:"ios",scheme:"sing-box://import-remote-profile?url="+enc(SUB)+"%23"+enc("Защищённый доступ"),store:""},
+ {n:"Karing",p:"ios",scheme:"karing://import-config?url="+enc(SUB)+"%23"+enc("Защищённый доступ"),store:"https://apps.apple.com/app/karing/id1467744283"}
 ];
 var pref=isIOS?"ios":(isAndroid?"android":"");
 var cands=links.filter(function(x){return x.p===pref;});
@@ -1539,8 +1540,8 @@ var primary=cands[0];
 var others=links.filter(function(x){return x!==primary;});
 var tap=document.getElementById("tap");
 tap.href=primary.scheme;
-tap.textContent="ÐÐ¾Ð´ÐºÐ»ÑÑÐ¸ÑÑ Ð² "+primary.n;
-document.getElementById("hint").textContent=isIOS?"ÐÐ° iPhone Ð¾ÑÐºÑÐ¾ÐµÑÑÑ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ Ð¸ ÑÐ¿ÑÐ¾ÑÐ¸Ñ Ð¿Ð¾Ð´ÑÐ²ÐµÑÐ¶Ð´ÐµÐ½Ð¸Ðµ.":(isAndroid?"ÐÐ° Android Ð¾ÑÐºÑÐ¾ÐµÑÑÑ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ Ñ Ð³Ð¾ÑÐ¾Ð²Ð¾Ð¹ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¾Ð¹.":"ÐÑÐºÑÐ¾ÐµÑÑÑ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ Ð¿Ð¾ ÑÐ¼Ð¾Ð»ÑÐ°Ð½Ð¸Ñ.");
+tap.textContent="Подключить в "+primary.n;
+document.getElementById("hint").textContent=isIOS?"На iPhone откроется приложение и спросит подтверждение.":(isAndroid?"На Android откроется приложение с готовой подпиской.":"Откроется приложение по умолчанию.");
 var st=document.getElementById("stores");
 var seen={};
 cands.concat(others).forEach(function(x){
@@ -1551,17 +1552,17 @@ cands.concat(others).forEach(function(x){
  st.appendChild(a);
 });
 document.getElementById("alt").href=others.length?others[0].scheme:SUB;
-document.getElementById("hint").textContent+=" ÐÑÐ»Ð¸ ÑÑÑÐ°Ð½Ð¸ÑÐ° Ð¿Ð¾ÐºÐ°Ð¶ÐµÑ Â«Ð¤Ð°Ð¹Ð» Ð½Ðµ Ð½Ð°Ð¹Ð´ÐµÐ½Â» â ÐºÐ»Ð¸ÐµÐ½Ñ Ð½Ðµ ÑÑÑÐ°Ð½Ð¾Ð²Ð»ÐµÐ½: ÑÐºÐ°ÑÐ°Ð¹ÑÐµ ÐµÐ³Ð¾ ÐºÐ½Ð¾Ð¿ÐºÐ¾Ð¹ Ð²ÑÑÐµ, Ð¿Ð¾ÑÐ¾Ð¼ Ð½Ð°Ð¶Ð¼Ð¸ÑÐµ Â«ÐÐ¾Ð´ÐºÐ»ÑÑÐ¸ÑÑÂ» ÐµÑÑ ÑÐ°Ð·.";
+document.getElementById("hint").textContent+=" Если страница покажет «Файл не найден» — клиент не установлен: скачайте его кнопкой выше, потом нажмите «Подключить» ещё раз.";
 document.getElementById("sub").textContent=SUB;
 </script>
 </div></body></html>"""
 
 
 async def open_client(request):
-    """Ð¡ÑÑÐ°Ð½Ð¸ÑÐ°-Ð¾Ð±ÑÑÐ² Ð·Ð°Ð¼ÐºÐ½ÑÑÐ¾Ð³Ð¾ ÐºÑÑÐ³Ð°: Ð¿Ð¾Ð´ÐºÐ»ÑÑÐ¸ÑÑÑÑ Ðº VPN Ð±ÐµÐ· Telegram.
+    """Страница-обрыв замкнутого круга: подключиться к VPN без Telegram.
 
-    ÐÐµÐ· VPN Ð½Ðµ Ð·Ð°Ð¹ÑÐ¸ Ð² Telegram -> Ð·Ð½Ð°ÑÐ¸Ñ ÐºÐ¾Ð½ÑÐ¸Ð³ Ð´Ð¾Ð»Ð¶ÐµÐ½ Ð¾ÑÐ´Ð°Ð²Ð°ÑÑÑÑ Ð¿Ð¾ Ð¾Ð±ÑÑÐ½Ð¾Ð¹
-    HTTPS-ÑÑÑÐ»ÐºÐµ, Ð° Ð½Ðµ Ð¸Ð·-Ð¿Ð¾Ð´ Telegram. ÐÐ´ÐµÑÑ â ÐºÐ½Ð¾Ð¿ÐºÐ¸ Ð¸Ð¼Ð¿Ð¾ÑÑÐ° Ð² ÐºÐ»Ð¸ÐµÐ½Ñ.
+    Без VPN не зайти в Telegram -> значит конфиг должен отдаваться по обычной
+    HTTPS-ссылке, а не из-под Telegram. Здесь — кнопки импорта в клиент.
     """
     uid = request.query.get("uid", "").strip()
     url = request.query.get("url", "").strip()
@@ -1570,7 +1571,7 @@ async def open_client(request):
     if not url:
         url = request.query.get("sub", "").strip()
     if not url:
-        # Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ Ð²Ð¾ÑÑÑÐ°Ð½Ð°Ð²Ð»Ð¸Ð²Ð°ÐµÐ¼ Ð¿Ð¾ uid Ð¸Ð· ÐÐ
+        # подписку восстанавливаем по uid из БД
         try:
             uid_i = int(uid)
         except Exception:
@@ -1595,7 +1596,7 @@ async def open_client(request):
 TERMS_HTML = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ÐÑÐµÑÑÐ° Ð¸ Ð¿ÑÐ°Ð²Ð¸Ð»Ð° â ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</title>
+<title>Оферта и правила — Защищённый доступ</title>
 <style>
 :root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}
 *{box-sizing:border-box}
@@ -1612,61 +1613,61 @@ small{color:var(--mut)}
 a{color:var(--acc)}
 .btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:13px;border-radius:11px;margin:0 0 12px;font-weight:600}
 </style></head><body><div class="wrap">
-<h1>ÐÑÐµÑÑÐ° Ð¸ Ð¿ÑÐ°Ð²Ð¸Ð»Ð° Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ</h1>
-<p class="lead">Ð¡ÐµÑÐ²Ð¸Ñ Â«ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿Â» Â· Telegram-Ð±Ð¾Ñ @zashishchenny_dostup_bot</p>
+<h1>Оферта и правила использования</h1>
+<p class="lead">Сервис «Защищённый доступ» · Telegram-бот @zashishchenny_dostup_bot</p>
 
-<div class="card"><h2>1. ÐÑÐµÐ´Ð¼ÐµÑ</h2>
-<p>ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ Ð¿ÑÐµÐ´Ð¾ÑÑÐ°Ð²Ð»ÑÐµÑ Ð´Ð¾ÑÑÑÐ¿ Ðº ÑÐµÑÐ²Ð¸ÑÑ ÑÐ´Ð°Ð»ÑÐ½Ð½Ð¾Ð³Ð¾ Ð´Ð¾ÑÑÑÐ¿Ð° (VPN) ÑÐµÑÐµÐ· ÑÐµÑÑ, Ð° ÐÐ°ÐºÐ°Ð·ÑÐ¸Ðº Ð¾Ð¿Ð»Ð°ÑÐ¸Ð²Ð°ÐµÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ. Ð£ÑÐ»ÑÐ³Ð° Ð¾ÐºÐ°Ð·ÑÐ²Ð°ÐµÑÑÑ Ð² Ð²Ð¸Ð´Ðµ ÑÐµÑÐ½Ð¸ÑÐµÑÐºÐ¾Ð¹ Ð²Ð¾Ð·Ð¼Ð¾Ð¶Ð½Ð¾ÑÑÐ¸ ÑÐ¸ÑÑÐ¾Ð²Ð°Ð½Ð½Ð¾Ð³Ð¾ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ Ðº ÑÐµÑÐ²ÐµÑÐ°Ð¼ ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ.</p></div>
+<div class="card"><h2>1. Предмет</h2>
+<p>Исполнитель предоставляет доступ к сервису удалённого доступа (VPN) через сеть, а Заказчик оплачивает подписку. Услуга оказывается в виде технической возможности шифрованного подключения к серверам Исполнителя.</p></div>
 
-<div class="card"><h2>2. Ð¡ÑÐ¾Ð¸Ð¼Ð¾ÑÑÑ Ð¸ Ð¾Ð¿Ð»Ð°ÑÐ°</h2>
-<p>ÐÐ¿Ð»Ð°ÑÐ° Ð¿ÑÐ¾Ð¸Ð·Ð²Ð¾Ð´Ð¸ÑÑÑ Ð²Ð½ÑÑÑÐµÐ½Ð½ÐµÐ¹ Ð²Ð°Ð»ÑÑÐ¾Ð¹ Telegram (Stars) Ð·Ð° Ð¿ÐµÑÐ¸Ð¾Ð´ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸. ÐÐ¿Ð»Ð°ÑÐ° Ð¿ÐµÑÐµÑÐ¸ÑÐ»ÑÐµÑÑÑ Ð½Ð° ÑÑÑÑ ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ Ð² ÑÐµÐ¶Ð¸Ð¼Ðµ ÐÐÐ (Ð½Ð°Ð»Ð¾Ð³ Ð½Ð° Ð¿ÑÐ¾ÑÐµÑÑÐ¸Ð¾Ð½Ð°Ð»ÑÐ½ÑÐ¹ Ð´Ð¾ÑÐ¾Ð´). Ð¡ÑÐ¾Ð¸Ð¼Ð¾ÑÑÑ ÑÐºÐ°Ð·Ð°Ð½Ð° Ð² Ð±Ð¾ÑÐµ. ÐÐ²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¾Ðµ Ð¿ÑÐ¾Ð´Ð»ÐµÐ½Ð¸Ðµ Ð½Ðµ Ð¿ÑÐ¾Ð¸Ð·Ð²Ð¾Ð´Ð¸ÑÑÑ: Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¿ÑÐ¾Ð´Ð»ÐµÐ²Ð°ÐµÑÑÑ ÑÐ¾Ð»ÑÐºÐ¾ Ð¿Ð¾ Ð½Ð¾Ð²Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÐµ.</p></div>
+<div class="card"><h2>2. Стоимость и оплата</h2>
+<p>Оплата производится внутренней валютой Telegram (Stars) за период подписки. Оплата перечисляется на счёт Исполнителя в режиме НПД (налог на профессиональный доход). Стоимость указана в боте. Автоматическое продление не производится: подписка продлевается только по новой оплате.</p></div>
 
-<div class="card"><h2>3. Ð§ÑÐ¾ Ð´Ð°ÑÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ°</h2>
+<div class="card"><h2>3. Что даёт подписка</h2>
 <ul>
-<li>ÐÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿ Ðº ÑÐµÑÐ²ÐµÑÐ°Ð¼ ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ Ð½Ð° ÑÑÐ¾Ðº Ð¾Ð¿Ð»Ð°ÑÐµÐ½Ð½Ð¾Ð¹ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸.</li>
-<li>ÐÐ´Ð¸Ð½ Ð°ÐºÑÐ¸Ð²Ð½ÑÐ¹ ÐºÐ»Ð¸ÐµÐ½Ñ (Ð¾Ð´Ð½Ð¾ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð¾ Ð¸Ð»Ð¸ Ð¿ÑÐ¾ÑÐ¸Ð»Ñ) Ð½Ð° Ð¿ÐµÑÐ¸Ð¾Ð´ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸.</li>
-<li>ÐÐµÑÐ¿Ð»Ð°ÑÐ½ÑÐ¹ Ð¿ÑÐ¾Ð±Ð½ÑÐ¹ Ð¿ÐµÑÐ¸Ð¾Ð´ (ÑÑÐ¸Ð°Ð») â Ð¾Ð´Ð¸Ð½ ÑÐ°Ð·, ÑÑÐ¾Ðº Ð¸ Ð¾Ð±ÑÑÐ¼ ÑÐºÐ°Ð·Ð°Ð½Ñ Ð² Ð±Ð¾ÑÐµ.</li>
+<li>Персональный доступ к серверам Исполнителя на срок оплаченной подписки.</li>
+<li>Один активный клиент (одно устройство или профиль) на период подписки.</li>
+<li>Бесплатный пробный период (триал) — один раз, срок и объём указаны в боте.</li>
 </ul></div>
 
-<div class="card"><h2>4. ÐÐ±ÑÐ·Ð°Ð½Ð½Ð¾ÑÑÐ¸ ÐÐ°ÐºÐ°Ð·ÑÐ¸ÐºÐ°</h2>
+<div class="card"><h2>4. Обязанности Заказчика</h2>
 <ul>
-<li>ÐÐµ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÑ ÑÐµÑÐ²Ð¸Ñ Ð´Ð»Ñ Ð¿ÑÐ¾ÑÐ¸Ð²Ð¾Ð¿ÑÐ°Ð²Ð½ÑÑ Ð´ÐµÐ¹ÑÑÐ²Ð¸Ð¹ Ð¸ Ð´Ð»Ñ ÑÐ°ÑÐ¿ÑÐ¾ÑÑÑÐ°Ð½ÐµÐ½Ð¸Ñ Ð·Ð°Ð¿ÑÐµÑÑÐ½Ð½Ð¾Ð³Ð¾ ÐºÐ¾Ð½ÑÐµÐ½ÑÐ°.</li>
-<li>ÐÐµ Ð¿ÐµÑÐµÐ´Ð°Ð²Ð°ÑÑ ÑÑÑÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð¸ ÑÑÑÐ»ÐºÐ¸-Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸ ÑÑÐµÑÑÐ¸Ð¼ Ð»Ð¸ÑÐ°Ð¼.</li>
-<li>ÐÐµ Ð¿ÑÐµÐ´Ð¿ÑÐ¸Ð½Ð¸Ð¼Ð°ÑÑ Ð´ÐµÐ¹ÑÑÐ²Ð¸Ð¹ Ð¿Ð¾ Ð´ÐµÐ°Ð½Ð¾Ð½Ð¸Ð¼Ð¸Ð·Ð°ÑÐ¸Ð¸, ÑÐºÐ°Ð½Ð¸ÑÐ¾Ð²Ð°Ð½Ð¸Ñ Ð¸ Ð½Ð°Ð³ÑÑÐ·ÐºÐµ Ð½Ð° ÑÐµÑÐ²ÐµÑÑ ÑÐ²ÐµÑÑ Ð¾Ð±ÑÑÐ½Ð¾Ð³Ð¾ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ.</li>
-<li>ÐÐ±ÐµÑÐ¿ÐµÑÐ¸ÑÑ ÑÐ¾Ð±ÑÑÐ²ÐµÐ½Ð½ÑÑ Ð±ÐµÐ·Ð¾Ð¿Ð°ÑÐ½Ð¾ÑÑÑ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð° Ð¸ Ð½Ðµ Ð¿ÑÐ±Ð»Ð¸ÐºÐ¾Ð²Ð°ÑÑ Ð¿ÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð¿ÑÐ¸ Ð¾Ð±ÑÐ°ÑÐµÐ½Ð¸Ð¸ Ð² Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÑ.</li>
+<li>Не использовать сервис для противоправных действий и для распространения запрещённого контента.</li>
+<li>Не передавать учётные данные и ссылки-подписки третьим лицам.</li>
+<li>Не предпринимать действий по деанонимизации, сканированию и нагрузке на серверы сверх обычного использования.</li>
+<li>Обеспечить собственную безопасность устройства и не публиковать персональные данные при обращении в поддержку.</li>
 </ul></div>
 
-<div class="card"><h2>5. ÐÐ¾Ð·Ð²ÑÐ°Ñ</h2>
-<p>ÐÑÐ»Ð¸ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ ÑÐµÑÐ½Ð¸ÑÐµÑÐºÐ¸ Ð½ÐµÐ²Ð¾Ð·Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿Ð¾ Ð¿ÑÐ¸ÑÐ¸Ð½Ð°Ð¼ Ð½Ð° ÑÑÐ¾ÑÐ¾Ð½Ðµ ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ, ÐÐ°ÐºÐ°Ð·ÑÐ¸Ðº Ð²Ð¿ÑÐ°Ð²Ðµ Ð·Ð°Ð¿ÑÐ¾ÑÐ¸ÑÑ Ð²Ð¾Ð·Ð²ÑÐ°Ñ Ð½ÐµÐ¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð½Ð¾Ð³Ð¾ Ð¿ÐµÑÐ¸Ð¾Ð´Ð° Ð¿ÑÐ¾Ð¿Ð¾ÑÑÐ¸Ð¾Ð½Ð°Ð»ÑÐ½Ð¾. ÐÐ±ÑÐ°ÑÐµÐ½Ð¸Ñ Ð¿ÑÐ¸Ð½Ð¸Ð¼Ð°ÑÑÑÑ Ð² Ð±Ð¾ÑÐµ Ð² ÑÐ°Ð·Ð´ÐµÐ»Ðµ Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÐ¸ Ð² ÑÐµÑÐµÐ½Ð¸Ðµ 24 ÑÐ°ÑÐ¾Ð² Ñ Ð¼Ð¾Ð¼ÐµÐ½ÑÐ° Ð¾Ð±Ð½Ð°ÑÑÐ¶ÐµÐ½Ð¸Ñ Ð½ÐµÐ¸ÑÐ¿ÑÐ°Ð²Ð½Ð¾ÑÑÐ¸. ÐÐ¾Ð·Ð²ÑÐ°ÑÑ Stars Ð¾ÑÐ¾ÑÐ¼Ð»ÑÑÑÑÑ ÑÐµÑÐµÐ· Telegram Fragment.</p></div>
+<div class="card"><h2>5. Возврат</h2>
+<p>Если подключение технически невозможно по причинам на стороне Исполнителя, Заказчик вправе запросить возврат неиспользованного периода пропорционально. Обращения принимаются в боте в разделе поддержки в течение 24 часов с момента обнаружения неисправности. Возвраты Stars оформляются через Telegram Fragment.</p></div>
 
-<div class="card"><h2>6. ÐÐ³ÑÐ°Ð½Ð¸ÑÐµÐ½Ð¸Ðµ Ð¾ÑÐ²ÐµÑÑÑÐ²ÐµÐ½Ð½Ð¾ÑÑÐ¸</h2>
-<p>ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ Ð½Ðµ Ð³Ð°ÑÐ°Ð½ÑÐ¸ÑÑÐµÑ Ð±ÐµÑÐ¿ÐµÑÐµÐ±Ð¾Ð¹Ð½Ð¾Ð¹ ÑÐ°Ð±Ð¾ÑÑ ÑÐµÑÐ²Ð¸ÑÐ°, Ð²ÐºÐ»ÑÑÐ°Ñ Ð¿ÐµÑÐµÐ±Ð¾Ð¸ Ñ ÑÐ¾ÑÑÐ¸Ð½Ð³-Ð¿ÑÐ¾Ð²Ð°Ð¹Ð´ÐµÑÐ°, Ð¸Ð·Ð¼ÐµÐ½ÐµÐ½Ð¸Ñ ÑÐµÑÐµÐ²Ð¾Ð¹ Ð¸Ð½ÑÑÐ°ÑÑÑÑÐºÑÑÑÑ Ð¸ Ð¾Ð³ÑÐ°Ð½Ð¸ÑÐµÐ½Ð¸Ñ Ð½Ð° ÑÑÐ¾ÑÐ¾Ð½Ðµ ÐÐ°ÐºÐ°Ð·ÑÐ¸ÐºÐ°. ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ Ð½Ðµ Ð¾ÑÐ²ÐµÑÐ°ÐµÑ Ð·Ð° ÑÐ±ÑÑÐºÐ¸, Ð²Ð¾Ð·Ð½Ð¸ÐºÑÐ¸Ðµ Ð¸Ð·-Ð·Ð° Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ Ð¸Ð»Ð¸ Ð½ÐµÐ²Ð¾Ð·Ð¼Ð¾Ð¶Ð½Ð¾ÑÑÐ¸ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ ÑÐµÑÐ²Ð¸ÑÐ°.</p></div>
+<div class="card"><h2>6. Ограничение ответственности</h2>
+<p>Исполнитель не гарантирует бесперебойной работы сервиса, включая перебои у хостинг-провайдера, изменения сетевой инфраструктуры и ограничения на стороне Заказчика. Исполнитель не отвечает за убытки, возникшие из-за использования или невозможности использования сервиса.</p></div>
 
-<div class="card"><h2>7. ÐÐ°Ð½Ð½ÑÐµ</h2>
-<p>ÐÐ¾Ñ ÑÑÐ°Ð½Ð¸Ñ: Telegram ID, Ð¸Ð´ÐµÐ½ÑÐ¸ÑÐ¸ÐºÐ°ÑÐ¾Ñ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ, Ð´Ð°ÑÑ Ð½Ð°ÑÐ°Ð»Ð° Ð¸ Ð¾ÐºÐ¾Ð½ÑÐ°Ð½Ð¸Ñ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸, ÑÑÐ¼Ð¼Ñ Ð¾Ð¿Ð»Ð°Ñ, ÑÐµÑÐµÑÐ°Ð»ÑÐ½ÑÐ¹ ÐºÐ¾Ð´. Ð­ÑÐ¸ Ð´Ð°Ð½Ð½ÑÐµ Ð½Ðµ Ð¿ÐµÑÐµÐ´Ð°ÑÑÑÑ ÑÑÐµÑÑÐ¸Ð¼ Ð»Ð¸ÑÐ°Ð¼, ÐºÑÐ¾Ð¼Ðµ ÑÐ»ÑÑÐ°ÐµÐ², Ð¿ÑÐµÐ´ÑÑÐ¼Ð¾ÑÑÐµÐ½Ð½ÑÑ Ð·Ð°ÐºÐ¾Ð½Ð¾Ð¼, Ð¸ Ð½Ðµ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·ÑÑÑÑÑ Ð´Ð»Ñ ÑÐ°ÑÑÑÐ»Ð¾Ðº. ÐÐ¾Ð´Ð¿Ð¸ÑÐºÑ Ð¼Ð¾Ð¶Ð½Ð¾ ÑÐ´Ð°Ð»Ð¸ÑÑ ÐºÐ¾Ð¼Ð°Ð½Ð´Ð¾Ð¹ Ð² Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÐµ.</p></div>
+<div class="card"><h2>7. Данные</h2>
+<p>Бот хранит: Telegram ID, идентификатор подключения, дату начала и окончания подписки, суммы оплат, реферальный код. Эти данные не передаются третьим лицам, кроме случаев, предусмотренных законом, и не используются для рассылок. Подписку можно удалить командой в поддержке.</p></div>
 
-<div class="card"><h2>8. ÐÐ·Ð¼ÐµÐ½ÐµÐ½Ð¸Ðµ ÑÑÐ»Ð¾Ð²Ð¸Ð¹</h2>
-<p>ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ Ð²Ð¿ÑÐ°Ð²Ðµ Ð¸Ð·Ð¼ÐµÐ½Ð¸ÑÑ ÑÑÐ»Ð¾Ð²Ð¸Ñ. ÐÐ¾Ð²Ð°Ñ ÑÐµÐ´Ð°ÐºÑÐ¸Ñ Ð¿ÑÐ±Ð»Ð¸ÐºÑÐµÑÑÑ Ð¿Ð¾ ÑÑÐ¾Ð¹ ÑÑÑÐ»ÐºÐµ Ð¸ Ð´ÐµÐ¹ÑÑÐ²ÑÐµÑ Ñ Ð¼Ð¾Ð¼ÐµÐ½ÑÐ° Ð¿ÑÐ±Ð»Ð¸ÐºÐ°ÑÐ¸Ð¸. ÐÑÐ¾Ð´Ð¾Ð»Ð¶Ð°Ñ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÑÑÑ ÑÐµÑÐ²Ð¸ÑÐ¾Ð¼, ÐÐ°ÐºÐ°Ð·ÑÐ¸Ðº Ð¿Ð¾Ð´ÑÐ²ÐµÑÐ¶Ð´Ð°ÐµÑ ÑÐ¾Ð³Ð»Ð°ÑÐ¸Ðµ Ñ Ð½Ð¾Ð²Ð¾Ð¹ ÑÐµÐ´Ð°ÐºÑÐ¸ÐµÐ¹.</p></div>
+<div class="card"><h2>8. Изменение условий</h2>
+<p>Исполнитель вправе изменить условия. Новая редакция публикуется по этой ссылке и действует с момента публикации. Продолжая пользоваться сервисом, Заказчик подтверждает согласие с новой редакцией.</p></div>
 
-<div class="card"><h2>9. Ð Ð°Ð·ÑÐµÑÐµÐ½Ð¸Ðµ ÑÐ¿Ð¾ÑÐ¾Ð²</h2>
-<p>Ð¡Ð¿Ð¾ÑÑ ÑÐµÑÐ°ÑÑÑÑ Ð² Ð´Ð¾ÑÑÐ´ÐµÐ±Ð½Ð¾Ð¼ Ð¿Ð¾ÑÑÐ´ÐºÐµ Ð² Ð¿ÐµÑÐµÐ¿Ð¸ÑÐºÐµ Ñ ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»ÐµÐ¼. ÐÑÐ¸Ð¼ÐµÐ½ÑÐµÑÑÑ Ð¿ÑÐ°Ð²Ð¾ Ð Ð¾ÑÑÐ¸Ð¹ÑÐºÐ¾Ð¹ Ð¤ÐµÐ´ÐµÑÐ°ÑÐ¸Ð¸.</p></div>
+<div class="card"><h2>9. Разрешение споров</h2>
+<p>Споры решаются в досудебном порядке в переписке с Исполнителем. Применяется право Российской Федерации.</p></div>
 
-<a class="btn" href="https://t.me/zashishchenny_dostup_bot">Ð Ð±Ð¾ÑÑ</a>
-<div class="card"><h2>10. ÐÐ¾ÐºÑÐ¼ÐµÐ½ÑÑ ÑÐµÑÐ²Ð¸ÑÐ°</h2><ul>
-<li><a href="/privacy">ÐÐ¾Ð»Ð¸ÑÐ¸ÐºÐ° Ð¾Ð±ÑÐ°Ð±Ð¾ÑÐºÐ¸ Ð¿ÐµÑÑÐ¾Ð½Ð°Ð»ÑÐ½ÑÑ Ð´Ð°Ð½Ð½ÑÑ</a></li>
-<li><a href="/aup">ÐÑÐ°Ð²Ð¸Ð»Ð° Ð´Ð¾Ð¿ÑÑÑÐ¸Ð¼Ð¾Ð³Ð¾ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°Ð½Ð¸Ñ</a></li>
-<li><a href="/refund">Ð£ÑÐ»Ð¾Ð²Ð¸Ñ Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ°</a></li>
-<li><a href="/support">ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°</a></li>
-<li><a href="/reqs">Ð ÐµÐºÐ²Ð¸Ð·Ð¸ÑÑ Ð¸ÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ</a></li>
+<a class="btn" href="https://t.me/zashishchenny_dostup_bot">К боту</a>
+<div class="card"><h2>10. Документы сервиса</h2><ul>
+<li><a href="/privacy">Политика обработки персональных данных</a></li>
+<li><a href="/aup">Правила допустимого использования</a></li>
+<li><a href="/refund">Условия возврата</a></li>
+<li><a href="/support">Поддержка</a></li>
+<li><a href="/reqs">Реквизиты исполнителя</a></li>
 </ul></div>
-<small>Ð ÐµÐ´Ð°ÐºÑÐ¸Ñ Ð¾Ñ 4 Ð´ÐµÐºÐ°Ð±ÑÑ 2026 Ð³. ÐÑÐ¿Ð¾Ð»Ð½Ð¸ÑÐµÐ»Ñ: ÑÐ°Ð¼Ð¾Ð·Ð°Ð½ÑÑÑÐ¹, ÐÐÐ, ÑÐµÐº Ð²ÑÐ´Ð°ÑÑÑÑ Ð¿Ð¾ Ð·Ð°Ð¿ÑÐ¾ÑÑ Ð² Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÑ.</small>
+<small>Редакция от 4 декабря 2026 г. Исполнитель: самозанятый, НПД, чек выдаётся по запросу в поддержку.</small>
 </div></body></html>"""
 
 
 MINI_APP_HTML = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ð¢Ð°ÑÐ¸ÑÑ â ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</title>
+<title>Тарифы — Защищённый доступ</title>
 <style>
 :root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21;--gold:#f5c451}
 *{box-sizing:border-box}
@@ -1684,33 +1685,33 @@ h1{font-size:24px;margin:0 0 4px}.lead{color:var(--mut);margin:0 0 20px}
 .buy{display:inline-block;margin-top:8px;background:var(--acc);color:#fff;text-decoration:none;padding:9px 14px;border-radius:10px;font-size:14px;font-weight:600}.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-decoration:none;padding:12px;border-radius:11px;font-weight:700}.btn.secondary{background:#253143}.status{color:#9fe3c7;font-size:13px;margin-top:10px}
 a{color:var(--acc)}
 </style></head><body><div class="wrap">
-<h1>ÐÐ¾ÑÑÑÐ¿</h1>
-<p class="lead">ÐÐ¿Ð»Ð°ÑÐ° Telegram Stars. ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ° Ð½Ð°ÑÐ¸Ð½Ð°ÐµÑÑÑ ÑÑÐ°Ð·Ñ Ð¿Ð¾ÑÐ»Ðµ Ð¾Ð¿Ð»Ð°ÑÑ.</p>
+<h1>Доступ</h1>
+<p class="lead">Оплата Telegram Stars. Подписка начинается сразу после оплаты.</p>
 <div class="emergency">
-<h2>Ð¡ÑÐ°Ð±Ð¸Ð»ÑÐ½Ð¾Ðµ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ</h2>
-<p>ÐÑÐ»Ð¸ Ð¼Ð¾Ð±Ð¸Ð»ÑÐ½Ð°Ñ ÑÐµÑÑ Ð½ÐµÑÑÐ°Ð±Ð¸Ð»ÑÐ½Ð°, ÑÐ½Ð°ÑÐ°Ð»Ð° Ð²ÐºÐ»ÑÑÐ¸ÑÐµ Ð·Ð°ÑÐ¸ÑÑÐ½Ð½Ð¾Ðµ ÑÐ¾ÐµÐ´Ð¸Ð½ÐµÐ½Ð¸Ðµ Ð² VPN-ÐºÐ»Ð¸ÐµÐ½ÑÐµ, Ð·Ð°ÑÐµÐ¼ Ð¾ÑÐºÑÐ¾Ð¹ÑÐµ Telegram. Ð¡ÐµÑÐ²Ð¸Ñ Ð½Ðµ ÑÑÐ¸Ð»Ð¸Ð²Ð°ÐµÑ ÑÐ°Ð´Ð¸Ð¾ÑÐ¸Ð³Ð½Ð°Ð», Ð½Ð¾ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸ Ð²ÑÐ´Ð°ÑÑ Ð¾ÑÐ½Ð¾Ð²Ð½Ð¾Ð¹ Ð¸ ÑÐµÐ·ÐµÑÐ²Ð½ÑÐµ Ð¼Ð°ÑÑÑÑÑÑ.</p>
-<div class="actions"><a class="btn" href="/download">Ð¡ÐºÐ°ÑÐ°ÑÑ Android</a><a class="btn secondary" href="https://t.me/zashishchenny_dostup_bot?start=device">ÐÑÐ¸Ð²ÑÐ·Ð°ÑÑ ÐºÐ»Ð¸ÐµÐ½Ñ</a></div>
-<div class="status" id="node-status">ÐÑÐ¾Ð²ÐµÑÑÑ Ð´Ð¾ÑÑÑÐ¿Ð½Ð¾ÑÑÑ Ð¼Ð°ÑÑÑÑÑÐ¾Ð²â¦</div>
+<h2>Стабильное подключение</h2>
+<p>Если мобильная сеть нестабильна, сначала включите защищённое соединение в VPN-клиенте, затем откройте Telegram. Сервис не усиливает радиосигнал, но автоматически выдаёт основной и резервные маршруты.</p>
+<div class="actions"><a class="btn" href="/download">Скачать Android</a><a class="btn secondary" href="https://t.me/zashishchenny_dostup_bot?start=device">Привязать клиент</a></div>
+<div class="status" id="node-status">Проверяю доступность маршрутов…</div>
 </div>
 __PLANS__
-<p class="note">Ð¢Ð°ÑÐ¸ÑÑ Ð¿ÑÐ¾Ð´Ð»ÐµÐ²Ð°ÑÑÑÑ Ð½Ð° ÑÑÐ¾Ðº Ð¿Ð¾ÐºÑÐ¿ÐºÐ¸. ÐÐ¾Ð·Ð²ÑÐ°Ñ Stars â 7 Ð´Ð½ÐµÐ¹, ÐµÑÐ»Ð¸ Ð´Ð¾ÑÑÑÐ¿ Ð½Ðµ Ð²ÑÐ´Ð°Ð½.
-ÐÑÐµÑÑÐ° Ð¸ Ð¿ÑÐ°Ð²Ð¸Ð»Ð°: <a href="/terms">/terms</a>.</p>
+<p class="note">Тарифы продлеваются на срок покупки. Возврат Stars — 7 дней, если доступ не выдан.
+Оферта и правила: <a href="/terms">/terms</a>.</p>
 </div><script>
-fetch('/api/speed').then(r=>r.json()).then(d=>{const a=(d.nodes||[]).filter(x=>x.ms!==null);document.getElementById('node-status').textContent=a.length?'ÐÐ¾ÑÑÑÐ¿Ð½Ð¾ Ð¼Ð°ÑÑÑÑÑÐ¾Ð²: '+a.length+'. ÐÑÑÑÐ¸Ð¹ ÑÐµÐ¹ÑÐ°Ñ: '+a[0].name+' â '+a[0].ms+' Ð¼Ñ.':'Ð¡ÑÐ°ÑÑÑ Ð¼Ð°ÑÑÑÑÑÐ¾Ð² ÑÑÐ¾ÑÐ½ÑÐµÑÑÑ.'}).catch(()=>{document.getElementById('node-status').textContent='ÐÐ°ÑÑÑÑÑÑ ÑÐ°Ð±Ð¾ÑÐ°ÑÑ; Ð·Ð°Ð¼ÐµÑ Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð¾ Ð½ÐµÐ´Ð¾ÑÑÑÐ¿ÐµÐ½.'});
+fetch('/api/speed').then(r=>r.json()).then(d=>{const a=(d.nodes||[]).filter(x=>x.ms!==null);document.getElementById('node-status').textContent=a.length?'Доступно маршрутов: '+a.length+'. Лучший сейчас: '+a[0].name+' — '+a[0].ms+' мс.':'Статус маршрутов уточняется.'}).catch(()=>{document.getElementById('node-status').textContent='Маршруты работают; замер временно недоступен.'});
 </script></body></html>"""
 
 
 def mini_app_page(request):
-    """Mini App: ÑÐ¿Ð¸ÑÐ¾Ðº ÑÐ°ÑÐ¸ÑÐ¾Ð². ÐÐ¿Ð»Ð°ÑÐ° Ð¸Ð´ÑÑ ÐºÐ½Ð¾Ð¿ÐºÐ°Ð¼Ð¸ Ð² Ð±Ð¾ÑÐµ (deep-link)."""
+    """Mini App: список тарифов. Оплата идёт кнопками в боте (deep-link)."""
     rows = []
     for key, (stars, days, name) in PLANS.items():
         rows.append(
             f'<div class="card"><div><div class="p">{html.escape(name)}</div>'
-            f'<div class="d">ÐÐ¾Ð»Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿, Ð²ÑÐµ Ð½Ð¾Ð´Ñ</div>'
+            f'<div class="d">Полный доступ, все ноды</div>'
             f'<a class="buy" href="https://t.me/{BOT_USERNAME or "zashishchenny_dostup_bot"}?start=buy_{key}">'
-            f'ÐÑÐ¿Ð¸ÑÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ</a></div>'
+            f'Купить подписку</a></div>'
             f'<div><div class="price">\u2b50 {stars}</div>'
-            f'<div class="stars">{days} Ð´Ð½.</div></div></div>')
+            f'<div class="stars">{days} дн.</div></div></div>')
     page = MINI_APP_HTML.replace("__PLANS__", "\n".join(rows))
     return web.Response(text=page, content_type="text/html")
 
@@ -1718,7 +1719,7 @@ def mini_app_page(request):
 OPEN_APP_HTML = """<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ÐÑÐºÑÑÐ²Ð°ÐµÐ¼ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ â ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</title>
+<title>Открываем приложение — Защищённый доступ</title>
 <style>
 :root{--bg:#0f1115;--fg:#e8eaed;--mut:#9aa0a6;--acc:#4f8cff;--card:#171a21}
 *{box-sizing:border-box}
@@ -1730,14 +1731,14 @@ a.btn{display:block;text-align:center;background:var(--acc);color:#fff;text-deco
 a.ghost{background:#232733;color:var(--fg);font-weight:500}
 .note{font-size:13.5px;color:var(--mut);margin-top:18px}
 </style></head><body><div class="wrap">
-<h1>ÐÑÐºÑÑÐ²Ð°ÐµÐ¼ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ</h1>
-<p class="lead">ÐÑÐ»Ð¸ Ð½Ð¸ÑÐµÐ³Ð¾ Ð½Ðµ Ð¾ÑÐºÑÑÐ»Ð¾ÑÑ â ÑÐºÐ°ÑÐ°Ð¹ÑÐµ ÐºÐ»Ð¸ÐµÐ½Ñ Ð¸ Ð¾ÑÐºÑÐ¾Ð¹ÑÐµ ÐµÐ³Ð¾ Ð²ÑÑÑÐ½ÑÑ.</p>
+<h1>Открываем приложение</h1>
+<p class="lead">Если ничего не открылось — скачайте клиент и откройте его вручную.</p>
 <div class="card">
-<a class="btn" id="go" href="#">ÐÑÐºÑÑÑÑ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ</a>
-<a class="btn ghost" id="dl" href="#">Ð¡ÐºÐ°ÑÐ°ÑÑ APK Ð´Ð»Ñ Android</a>
-<p class="note">ÐÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ ÑÐ°Ð¼Ð¾ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐ¸Ñ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð¾ Ðº Ð²Ð°ÑÐµÐ¼Ñ Telegram-Ð°ÐºÐºÐ°ÑÐ½ÑÑ.</p>
+<a class="btn" id="go" href="#">Открыть приложение</a>
+<a class="btn ghost" id="dl" href="#">Скачать APK для Android</a>
+<p class="note">Приложение само подключит устройство к вашему Telegram-аккаунту.</p>
 </div>
-<p class="note">ÐÐ° iPhone Ð¸ Ð½Ð° ÐºÐ¾Ð¼Ð¿ÑÑÑÐµÑÐµ Ð¸ÑÐ¿Ð¾Ð»ÑÐ·ÑÐ¹ÑÐµ ÐºÐ»Ð¸ÐµÐ½Ñ ÑÐ¾ ÑÑÑÐ°Ð½Ð¸ÑÑ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ.</p>
+<p class="note">На iPhone и на компьютере используйте клиент со страницы подключения.</p>
 </div><script>
 var DEEP="__DEEP__",DL="__DL__";
 document.getElementById("go").href=DEEP;
@@ -1747,7 +1748,7 @@ setTimeout(function(){location.href=DEEP;},600);
 
 
 async def open_app_page(request):
-    """Ð¡ÑÑÐ°Ð½Ð¸ÑÐ°-Ð¼Ð¾ÑÑ: Ð¾ÑÐºÑÑÑÑ Ð½Ð°Ñ Android-ÐºÐ»Ð¸ÐµÐ½Ñ (deep-link) Ð¸Ð»Ð¸ ÑÐºÐ°ÑÐ°ÑÑ APK."""
+    """Страница-мост: открыть наш Android-клиент (deep-link) или скачать APK."""
     tok = request.query.get("device", "").strip()
     deep = app_link(tok)
     html = (OPEN_APP_HTML
@@ -1757,14 +1758,14 @@ async def open_app_page(request):
 
 
 async def download_apk(request):
-    """ÐÐ¾ÑÑÐ¾ÑÐ½Ð½Ð°Ñ ÑÑÑÐ»ÐºÐ° Ð½Ð° ÑÐºÐ°ÑÐ¸Ð²Ð°Ð½Ð¸Ðµ Android-ÐºÐ»Ð¸ÐµÐ½ÑÐ°."""
+    """Постоянная ссылка на скачивание Android-клиента."""
     return web.Response(status=302, headers={"Location": APK_URL,
                                             "Cache-Control": "no-store"})
 
 
 PAY_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ÐÐ¿Ð»Ð°ÑÐ° â ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</title>
+<title>Оплата — Защищённый доступ</title>
 <style>
  body{margin:0;font:16px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;background:#07121A;color:#E8F1F5}
  .wrap{max-width:520px;margin:0 auto;padding:28px 20px}
@@ -1781,65 +1782,65 @@ PAY_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
  .note{color:#6E8794;font-size:12px;margin-top:20px;line-height:1.6}
  input{width:100%;box-sizing:border-box;background:#0A1822;border:1px solid #1B3040;color:#E8F1F5;border-radius:10px;padding:13px;font-size:15px;margin-top:8px}
 </style></head><body><div class="wrap">
-<h1>ÐÐ¿Ð»Ð°ÑÐ° Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸</h1>
-<p class="sub">ÐÐ¿Ð»Ð°ÑÐ° ÐºÐ°ÑÑÐ¾Ð¹ Ð¸Ð»Ð¸ ÑÐµÑÐµÐ· Ð¡ÐÐ. ÐÐ¾ÑÑÑÐ¿ Ð²ÑÐ´Ð°ÑÑÑÑ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸ ÑÑÐ°Ð·Ñ Ð¿Ð¾ÑÐ»Ðµ Ð¾Ð¿Ð»Ð°ÑÑ.</p>
+<h1>Оплата подписки</h1>
+<p class="sub">Оплата картой или через СБП. Доступ выдаётся автоматически сразу после оплаты.</p>
 <div class="card" id="plans"></div>
-<input type="email" id="email" placeholder="Email Ð´Ð»Ñ ÑÐµÐºÐ° (Ð½ÐµÐ¾Ð±ÑÐ·Ð°ÑÐµÐ»ÑÐ½Ð¾)">
-<button onclick="go()">ÐÐ¿Ð»Ð°ÑÐ¸ÑÑ</button>
-<a class="tg" href="__BOT__">ÐÐ¿Ð»Ð°ÑÐ¸ÑÑ Ð² Telegram Stars</a>
-<p class="note">ÐÐ°Ð¶Ð¸Ð¼Ð°Ñ Â«ÐÐ¿Ð»Ð°ÑÐ¸ÑÑÂ», Ð²Ñ ÑÐ¾Ð³Ð»Ð°ÑÐ°ÐµÑÐµÑÑ Ñ ÑÑÐ»Ð¾Ð²Ð¸ÑÐ¼Ð¸ Ð¾ÐºÐ°Ð·Ð°Ð½Ð¸Ñ ÑÑÐ»ÑÐ³Ð¸ Ð¸ Ð¿Ð¾Ð»Ð¸ÑÐ¸ÐºÐ¾Ð¹ ÐºÐ¾Ð½ÑÐ¸Ð´ÐµÐ½ÑÐ¸Ð°Ð»ÑÐ½Ð¾ÑÑÐ¸.<br>
-ÐÐ¿Ð»Ð°ÑÐ° Ð² ÑÑÐ±Ð»ÑÑ Ð¿Ð¾ÑÑÑÐ¿Ð°ÐµÑ Ð½Ð°Ð¿ÑÑÐ¼ÑÑ Ð¿ÑÐ¾Ð´Ð°Ð²ÑÑ; ÑÐµÐº ÑÐ°Ð¼Ð¾Ð·Ð°Ð½ÑÑÐ¾Ð³Ð¾ Ð²ÑÐ´Ð°ÑÑÑÑ Ð¿Ð¾ Ð·Ð°Ð¿ÑÐ¾ÑÑ.</p>
+<input type="email" id="email" placeholder="Email для чека (необязательно)">
+<button onclick="go()">Оплатить</button>
+<a class="tg" href="__BOT__">Оплатить в Telegram Stars</a>
+<p class="note">Нажимая «Оплатить», вы соглашаетесь с условиями оказания услуги и политикой конфиденциальности.<br>
+Оплата в рублях поступает напрямую продавцу; чек самозанятого выдаётся по запросу.</p>
 </div>
 <script>
 const PLANS=[__PLAN_ROWS__];
 const UID=__UID__;
 window.__plan=PLANS[0].id;
 document.getElementById('plans').innerHTML=PLANS.map(p=>
- `<div class="plan"><div><div class="nm">${p.name}</div><div class="ds">${p.days} Ð´Ð½ÐµÐ¹ Ð´Ð¾ÑÑÑÐ¿Ð°</div></div>`+
- `<div class="pr">${p.price} â½</div></div>`).join('');
+ `<div class="plan"><div><div class="nm">${p.name}</div><div class="ds">${p.days} дней доступа</div></div>`+
+ `<div class="pr">${p.price} ₽</div></div>`).join('');
 async function go(){
- const btn=document.querySelector('button'); btn.textContent='Ð¡Ð¾Ð·Ð´Ð°ÑÐ¼ Ð·Ð°ÐºÐ°Ð·â¦'; btn.disabled=true;
+ const btn=document.querySelector('button'); btn.textContent='Создаём заказ…'; btn.disabled=true;
  try{
   const r=await fetch('/api/pay/create',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({uid:UID,plan:window.__plan,email:document.getElementById('email').value})});
   const j=await r.json();
   if(j.pay_url){location.href=j.pay_url;return;}
   if(j.order){location.href='/pay/done?order='+encodeURIComponent(j.order);return;}
-  alert(j.error||'ÐÐµ ÑÐ´Ð°Ð»Ð¾ÑÑ ÑÐ¾Ð·Ð´Ð°ÑÑ Ð·Ð°ÐºÐ°Ð·');
- }catch(e){alert('ÐÐµÑ ÑÐ²ÑÐ·Ð¸ Ñ ÑÐµÑÐ²ÐµÑÐ¾Ð¼');}
- btn.textContent='ÐÐ¿Ð»Ð°ÑÐ¸ÑÑ'; btn.disabled=false;
+  alert(j.error||'Не удалось создать заказ');
+ }catch(e){alert('Нет связи с сервером');}
+ btn.textContent='Оплатить'; btn.disabled=false;
 }
 document.querySelectorAll('.plan').forEach((el,i)=>el.onclick=()=>{window.__plan=PLANS[i].id;
- document.querySelector('button').textContent='ÐÐ¿Ð»Ð°ÑÐ¸ÑÑ '+PLANS[i].price+' â½';});
+ document.querySelector('button').textContent='Оплатить '+PLANS[i].price+' ₽';});
 </script></body></html>"""
 
 PAY_DONE_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>ÐÐ°ÐºÐ°Ð· â ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Заказ — Защищённый доступ</title>
 <style>body{margin:0;font:16px/1.6 -apple-system,Segoe UI,Roboto,sans-serif;background:#07121A;color:#E8F1F5;
 .wrap{max-width:520px;margin:0 auto;padding:28px 20px}h1{font-size:22px}
 .card{background:#0E1E29;border-radius:14px;padding:18px;margin:18px 0}
 a{display:block;background:#4FD1C5;color:#07121A;text-decoration:none;text-align:center;border-radius:12px;padding:15px;font-weight:700;margin-top:10px}
 .note{color:#8FA7B3;font-size:13px}</style></head><body><div class="wrap">
-<h1 id="h">ÐÑÐ¾Ð²ÐµÑÑÐµÐ¼ Ð¾Ð¿Ð»Ð°ÑÑâ¦</h1><div class="card" id="c"></div>
-<a id="tg" href="__BOT__">ÐÑÐºÑÑÑÑ Ð±Ð¾Ñ Ð¸ Ð¿Ð¾Ð»ÑÑÐ¸ÑÑ Ð´Ð¾ÑÑÑÐ¿</a>
-<a id="dl" href="/download" style="background:#1B3040;color:#E8F1F5">Ð¡ÐºÐ°ÑÐ°ÑÑ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ</a>
-<p class="note">ÐÐ¾ÑÑÑÐ¿ Ð½Ð°ÑÐ¸ÑÐ»ÑÐµÑÑÑ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸ Ð² ÑÐµÑÐµÐ½Ð¸Ðµ Ð¼Ð¸Ð½ÑÑÑ. ÐÑÐ»Ð¸ Ð±Ð¾Ñ Ð½Ðµ Ð¿Ð¾ÐºÐ°Ð·Ð°Ð» Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ â Ð½Ð°Ð¿Ð¸ÑÐ¸ÑÐµ Ð² Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÑ, Ð½Ð¾Ð¼ÐµÑ Ð·Ð°ÐºÐ°Ð·Ð° ÑÐºÐ°Ð¶Ð¸ÑÐµ.</p>
+<h1 id="h">Проверяем оплату…</h1><div class="card" id="c"></div>
+<a id="tg" href="__BOT__">Открыть бот и получить доступ</a>
+<a id="dl" href="/download" style="background:#1B3040;color:#E8F1F5">Скачать приложение</a>
+<p class="note">Доступ начисляется автоматически в течение минуты. Если бот не показал подписку — напишите в поддержку, номер заказа укажите.</p>
 </div><script>
 const oid=__ORDER__;
 async function poll(){const r=await fetch('/api/pay/status?order='+encodeURIComponent(oid));
  const j=await r.json();
- document.getElementById('c').innerHTML='<div>ÐÐ°ÐºÐ°Ð· <b>'+oid+'</b></div><div>Ð¡ÑÐ¼Ð¼Ð°: '+j.amount+' â½</div><div>Ð¡ÑÐ°ÑÑÑ: <b>'+j.status+'</b></div>';
- if(j.status==='paid'){document.getElementById('h').textContent='ÐÐ¿Ð»Ð°ÑÐ° Ð¿Ð¾Ð»ÑÑÐµÐ½Ð° â Ð´Ð¾ÑÑÑÐ¿ Ð²ÑÐ´Ð°Ð½';return;}
+ document.getElementById('c').innerHTML='<div>Заказ <b>'+oid+'</b></div><div>Сумма: '+j.amount+' ₽</div><div>Статус: <b>'+j.status+'</b></div>';
+ if(j.status==='paid'){document.getElementById('h').textContent='Оплата получена — доступ выдан';return;}
  setTimeout(poll,3000);}
 poll();</script></body></html>"""
 
 
 async def pay_page(request):
-    """Ð¡ÑÑÐ°Ð½Ð¸ÑÐ° Ð¾Ð¿Ð»Ð°ÑÑ Ð² ÑÑÐ±Ð»ÑÑ. ÐÐ¾ÑÑÑÐ¿Ð½Ð° Ð²ÑÐµÐ¼, ÐºÑÐ¾ Ð¿ÑÐ¸ÑÑÐ» Ñ Ð»ÐµÐ½Ð´Ð¸Ð½Ð³Ð°."""
+    """Страница оплаты в рублях. Доступна всем, кто пришёл с лендинга."""
     rows = []
     for key, (price, days) in ruble_pay.RUB_PLANS.items():
-        name = {"1d": "1 Ð´ÐµÐ½Ñ", "7d": "7 Ð´Ð½ÐµÐ¹", "30d": "30 Ð´Ð½ÐµÐ¹",
-                "90d": "90 Ð´Ð½ÐµÐ¹", "365d": "365 Ð´Ð½ÐµÐ¹"}.get(key, key)
+        name = {"1d": "1 день", "7d": "7 дней", "30d": "30 дней",
+                "90d": "90 дней", "365d": "365 дней"}.get(key, key)
         rows.append('{"id":"%s","name":"%s","days":%d,"price":%d}' % (key, name, days, price))
     bot_url = "https://t.me/zashishchenny_dostup_bot"
     uid = request.query.get("uid", "0")
@@ -1850,7 +1851,7 @@ async def pay_page(request):
 
 
 async def pay_done_page(request):
-    """Ð¡ÑÑÐ°Ð½Ð¸ÑÐ° Ð¿Ð¾ÑÐ»Ðµ Ð¾Ð¿Ð»Ð°ÑÑ: Ð¾Ð¿ÑÐ¾Ñ ÑÑÐ°ÑÑÑÐ° Ð·Ð°ÐºÐ°Ð·Ð°."""
+    """Страница после оплаты: опрос статуса заказа."""
     oid = request.query.get("order", "")
     bot_url = "https://t.me/zashishchenny_dostup_bot"
     html = PAY_DONE_HTML.replace("__ORDER__", json.dumps(oid)).replace("__BOT__", bot_url)
@@ -1858,7 +1859,7 @@ async def pay_done_page(request):
 
 
 async def pay_create_api(request):
-    """POST /api/pay/create â ÑÐ¾Ð·Ð´Ð°ÑÑ Ð·Ð°ÐºÐ°Ð· Ð½Ð° Ð¾Ð¿Ð»Ð°ÑÑ Ð² ÑÑÐ±Ð»ÑÑ."""
+    """POST /api/pay/create — создаёт заказ на оплату в рублях."""
     try:
         body = await request.json()
     except Exception:
@@ -1880,7 +1881,7 @@ async def pay_create_api(request):
 
 
 async def pay_status_api(request):
-    """GET /api/pay/status?order=... â ÑÑÐ°ÑÑÑ Ð·Ð°ÐºÐ°Ð·Ð°."""
+    """GET /api/pay/status?order=... — статус заказа."""
     oid = request.query.get("order", "").strip()
     if not oid:
         return web.json_response({"ok": False, "error": "order required"}, status=400)
@@ -1893,12 +1894,12 @@ async def pay_status_api(request):
 
 
 async def pay_webhook_api(request):
-    """POST /api/pay/webhook â ÑÐ²ÐµÐ´Ð¾Ð¼Ð»ÐµÐ½Ð¸Ðµ Ð¿ÑÐ¾Ð²Ð°Ð¹Ð´ÐµÑÐ° Ð¾Ð± ÑÑÐ¿ÐµÑÐ½Ð¾Ð¹ Ð¾Ð¿Ð»Ð°ÑÐµ.
+    """POST /api/pay/webhook — уведомление провайдера об успешной оплате.
 
-    ÐÐ¾Ð´ÑÐ²ÐµÑÐ¶Ð´Ð°ÐµÑ Ð·Ð°ÐºÐ°Ð·, Ð¿ÑÐ¾Ð´Ð»ÐµÐ²Ð°ÐµÑ Ð´Ð¾ÑÑÑÐ¿ Ð¸ ÑÐ²ÐµÐ´Ð¾Ð¼Ð»ÑÐµÑ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ Ð² Ð±Ð¾ÑÐµ.
+    Подтверждает заказ, продлевает доступ и уведомляет пользователя в боте.
     """
     secret = os.getenv("PAY_WEBHOOK_SECRET", "")
-    # ÐÐµÐ· ÑÐµÐºÑÐµÑÐ° Ð²ÐµÐ±ÑÑÐº Ð·Ð°ÐºÑÑÑ: Ð¸Ð½Ð°ÑÐµ Ð»ÑÐ±Ð¾Ð¹ Ð¼Ð¾Ð³ ÑÐ¾Ð·Ð´Ð°ÑÑ Ð·Ð°ÐºÐ°Ð· Ð¸ ÑÐ°Ð¼ Â«Ð¿Ð¾Ð´ÑÐ²ÐµÑÐ´Ð¸ÑÑÂ» Ð¾Ð¿Ð»Ð°ÑÑ.
+    # Без секрета вебхук закрыт: иначе любой мог создать заказ и сам «подтвердить» оплату.
     import hmac
     if not secret or not hmac.compare_digest(request.headers.get("X-Pay-Secret", ""), secret):
         return web.json_response({"ok": False, "error": "bad secret"}, status=403)
@@ -1929,10 +1930,10 @@ async def pay_webhook_api(request):
         try:
             u = get_user(uid)
             await b.send_message(uid,
-                "â <b>ÐÐ¿Ð»Ð°ÑÐ° Ð¿Ð¾Ð»ÑÑÐµÐ½Ð°</b>\n\n"
-                "Ð¢Ð°ÑÐ¸Ñ: %s Ð´Ð½ÐµÐ¹. ÐÐ¾ÑÑÑÐ¿ Ð´Ð¾: %s\n\n"
-                "ÐÐ¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¸ ÐºÐ¾Ð½ÑÐ¸Ð³Ð¸:\n<code>%s</code>\n\n"
-                "ÐÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ: /download",
+                "✅ <b>Оплата получена</b>\n\n"
+                "Тариф: %s дней. Доступ до: %s\n\n"
+                "Подписка и конфиги:\n<code>%s</code>\n\n"
+                "Приложение: /download",
                 parse_mode=ParseMode.HTML)
         except Exception as e:
             log.warning("rub pay notify failed uid=%s: %s", uid, e)
@@ -1943,9 +1944,9 @@ async def terms_page(request):
     return web.Response(text=TERMS_HTML, content_type="text/html")
 
 def admin_ok(request):
-    """ÐÐ¾ÑÑÑÐ¿ ÑÐ¾Ð»ÑÐºÐ¾ Ð´Ð»Ñ Ð°Ð´Ð¼Ð¸Ð½Ð°: Ð·Ð°Ð³Ð¾Ð»Ð¾Ð²Ð¾Ðº X-Admin-Token Ð¸Ð»Ð¸ uid Ð² query."""
-    # Ð¢Ð¾Ð»ÑÐºÐ¾ Ð¿Ð¾ ÑÐµÐºÑÐµÑÐ½Ð¾Ð¼Ñ ÑÐ¾ÐºÐµÐ½Ñ. Ð Ð°Ð½ÑÑÐµ ÑÐ²Ð°ÑÐ°Ð»Ð¾ ?uid=<ADMIN_ID> â ÑÑÐ¾ Ð¿ÑÐ±Ð»Ð¸ÑÐ½Ð¾Ðµ ÑÐ¸ÑÐ»Ð¾,
-    # Ð¸ Ð»ÑÐ±Ð¾Ð¹ Ð¼Ð¾Ð³ Ð´ÑÑÐ½ÑÑÑ /api/grant, /api/db, /api/purge, /api/refund.
+    """Доступ только для админа: заголовок X-Admin-Token или uid в query."""
+    # Только по секретному токену. Раньше хватало ?uid=<ADMIN_ID> — это публичное число,
+    # и любой мог дёрнуть /api/grant, /api/db, /api/purge, /api/refund.
     import hmac
     tok = os.getenv("ADMIN_TOKEN", "")
     if not tok:
@@ -1954,7 +1955,7 @@ def admin_ok(request):
     return bool(got) and hmac.compare_digest(got, tok)
 
 async def provision_api(request):
-    """Ð¡Ð¾Ð·Ð´Ð°ÑÑ ÐºÐ»Ð¸ÐµÐ½ÑÐ° Xray Ð´Ð»Ñ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ (ops)."""
+    """Создать клиента Xray для пользователя (ops)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     uid = int(request.query.get("uid", "0"))
@@ -1964,7 +1965,7 @@ async def provision_api(request):
                               "provisioned": u.get("provisioned", 0)})
 
 async def restore_api(request):
-    """ÐÐ¾ÑÑÑÐ°Ð½Ð¾Ð²Ð¸ÑÑ Ð·Ð°Ð¿Ð¸ÑÑ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ (ops): uuid + ÑÑÐ¸Ð°Ð» + provisioned."""
+    """Восстановить запись пользователя (ops): uuid + триал + provisioned."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     uid = int(request.query.get("uid", "0"))
@@ -1973,7 +1974,7 @@ async def restore_api(request):
         return web.json_response({"error": "uuid required"}, status=400)
     hours = int(request.query.get("trial_hours", "0"))
     now = int(time.time())
-    get_user(uid)  # Ð³Ð°ÑÐ°Ð½ÑÐ¸ÑÑÐµÐ¼, ÑÑÐ¾ ÑÑÑÐ¾ÐºÐ° ÐµÑÑÑ â Ð¸Ð½Ð°ÑÐµ UPDATE Ð½Ð¸ÑÐµÐ³Ð¾ Ð½Ðµ Ð¼ÐµÐ½ÑÐµÑ
+    get_user(uid)  # гарантируем, что строка есть — иначе UPDATE ничего не меняет
     kw = {"uuid": uuid_}
     if hours > 0:
         kw["trial_until"] = now + hours * 3600
@@ -1989,7 +1990,7 @@ async def restore_api(request):
 
 
 async def mark_refunded_api(request):
-    """ÐÐ¾Ð¼ÐµÑÐ¸ÑÑ Ð¿Ð»Ð°ÑÑÐ¶ Ð²Ð¾Ð·Ð²ÑÐ°ÑÐ¾Ð¼, ÐÐ Ð¾ÑÐ½Ð¸Ð¼Ð°Ñ Ð´Ð¾ÑÑÑÐ¿ (Ð´Ð»Ñ ÑÐµÑÑÐ¾Ð²ÑÑ Ð¾Ð¿Ð»Ð°Ñ)."""
+    """Пометить платёж возвратом, НЕ отнимая доступ (для тестовых оплат)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     charge = request.query.get("charge_id", "").strip()
@@ -2004,7 +2005,7 @@ async def mark_refunded_api(request):
     return web.json_response({"ok": True, "charge_id": charge, "status": "refunded", "access_kept": True})
 
 async def purge_api(request):
-    """Ð£Ð´Ð°Ð»Ð¸ÑÑ Ð·Ð°Ð¿Ð¸ÑÑ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ Ð¸ ÐµÐ³Ð¾ ÐºÐ»Ð¸ÐµÐ½ÑÐ° Ñ Ð½Ð¾Ð´ (ops, Ð´Ð»Ñ ÑÐ¸ÑÑÐºÐ¸ ÑÐµÑÑÐ¾Ð²ÑÑ)."""
+    """Удалить запись пользователя и его клиента с нод (ops, для чистки тестовых)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     uid = int(request.query.get("uid", "-1"))
@@ -2027,10 +2028,10 @@ async def purge_api(request):
 
 
 async def grant_api(request):
-    """ÐÑÐ´Ð°ÑÑ Ð´Ð¾ÑÑÑÐ¿ Ð½Ð° N Ð´Ð½ÐµÐ¹ Ð¿Ð¾ Telegram ID (Ð°Ð´Ð¼Ð¸Ð½).
+    """Выдать доступ на N дней по Telegram ID (админ).
 
-    uid = Telegram user id â Ð¾Ð½ Ð¶Ðµ ÐºÐ»ÑÑ Ð² ÑÐ°Ð±Ð»Ð¸ÑÐµ users, Ð¿Ð¾ÑÑÐ¾Ð¼Ñ
-    Ð´ÑÑÐ³Ð¾Ð¹ Ð±Ð¾Ñ (ÐÐÐÐ¢ÐÐÐ¡Ð¢) Ð¼Ð¾Ð¶ÐµÑ Ð²ÑÐ·Ð²Ð°ÑÑ ÑÑÐ¾Ñ ÑÐ½Ð´Ð¿Ð¾Ð¸Ð½Ñ Ð¿Ð¾ id Ð¿Ð¾Ð±ÐµÐ´Ð¸ÑÐµÐ»Ñ.
+    uid = Telegram user id — он же ключ в таблице users, поэтому
+    другой бот (ПОДТЕКСТ) может вызвать этот эндпоинт по id победителя.
     """
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
@@ -2048,7 +2049,7 @@ async def grant_api(request):
                               "sub_url": sub_url(u.get("uuid", "")), "note": note})
 
 async def nodes_override_api(request):
-    """ÐÐ°Ð¿Ð¸ÑÐ°ÑÑ Ð¿ÐµÑÐµÐºÑÑÑÐ¸Ñ Ð½Ð¾Ð´ (ÑÐ¾ÑÐ°ÑÐ¸Ñ ÐºÐ»ÑÑÐµÐ¹) Ð½Ð° volume. Ð¢Ð¾Ð»ÑÐºÐ¾ Ð°Ð´Ð¼Ð¸Ð½."""
+    """Записать перекрытия нод (ротация ключей) на volume. Только админ."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     try:
@@ -2071,7 +2072,7 @@ async def nodes_override_api(request):
     return web.json_response({"ok": True, "count": len(over), "nodes_total": len(_load_nodes())})
 
 async def links_check_api(request):
-    """Ð¡Ð°Ð¼Ð¾Ð¿ÑÐ¾Ð²ÐµÑÐºÐ° Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸: Ð²ÑÐµ ÑÑÑÐ»ÐºÐ¸ Ð½Ð° Ð¼ÐµÑÑÐµ, Ð¿Ð°ÑÐ°Ð¼ÐµÑÑÑ ÐºÐ¾ÑÑÐµÐºÑÐ½Ñ, Ð½Ð¾Ð´Ñ Ð¾ÑÐ²ÐµÑÐ°ÑÑ."""
+    """Самопроверка подписки: все ссылки на месте, параметры корректны, ноды отвечают."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     uid = int(request.query.get("uid", "0")) or ADMIN_ID
@@ -2106,7 +2107,7 @@ async def links_check_api(request):
                               "all_ok": ok_count == len(_load_nodes()), "nodes": rows})
 
 def attrib_breakdown(c):
-    """Ð Ð°Ð·Ð±Ð¸Ð²ÐºÐ° Ð²Ð¾ÑÐ¾Ð½ÐºÐ¸ Ð¿Ð¾ Ð¸ÑÑÐ¾ÑÐ½Ð¸ÐºÐ°Ð¼ ÑÑÐ°ÑÐ¸ÐºÐ°: ÑÑÐ°ÑÑÑ, Ð¾Ð¿Ð»Ð°ÑÑ, Ð²ÑÑÑÑÐºÐ°."""
+    """Разбивка воронки по источникам трафика: старты, оплаты, выручка."""
     try:
         rows = c.execute("SELECT src, COUNT(*) n FROM attrib GROUP BY src ORDER BY n DESC").fetchall()
     except Exception:
@@ -2125,7 +2126,7 @@ def attrib_breakdown(c):
 
 
 def content_stats(c):
-    """Ð¡ÑÑÑÑÐ¸ÐºÐ¸ ÐºÐ¾Ð½ÑÐµÐ½Ñ-Ð¼Ð°ÑÐ¸Ð½Ñ: ÑÐºÐ¾Ð»ÑÐºÐ¾ Ð¿Ð¾ÑÑÐ¾Ð² Ð² Ð¾ÑÐµÑÐµÐ´Ð¸, Ð¾Ð¿ÑÐ±Ð»Ð¸ÐºÐ¾Ð²Ð°Ð½Ð¾, Ð·Ð°Ð±Ð»Ð¾ÐºÐ¸ÑÐ¾Ð²Ð°Ð½Ð¾."""
+    """Счётчики контент-машины: сколько постов в очереди, опубликовано, заблокировано."""
     try:
         q = c.execute("SELECT status, COUNT(*) n FROM posts GROUP BY status").fetchall()
         d = {r["status"]: r["n"] for r in q}
@@ -2136,8 +2137,8 @@ def content_stats(c):
 
 
 async def analytics_api(request):
-    """Ð¡Ð²Ð¾Ð´Ð½Ð°Ñ Ð°Ð½Ð°Ð»Ð¸ÑÐ¸ÐºÐ°: Ð¾Ð¿Ð»Ð°ÑÑ, Ð²Ð¾Ð·Ð²ÑÐ°ÑÑ, ÑÐ´ÐµÑÐ¶Ð°Ð½Ð¸Ðµ, ÑÐ°ÑÐ¸ÑÑ, ÑÑÐ¾Ð¸Ð¼Ð¾ÑÑÑ ÐºÐ»Ð¸ÐµÐ½ÑÐ°."""
-    # Ð¢Ð¾Ð»ÑÐºÐ¾ Ð´Ð»Ñ Ð°Ð´Ð¼Ð¸Ð½Ð°: ÑÐ²Ð¾Ð´ÐºÐ° Ð¿Ð¾ Ð²ÑÑÑÑÐºÐµ Ð¸ ÑÐ´ÐµÑÐ¶Ð°Ð½Ð¸Ñ Ð½Ðµ Ð´Ð¾Ð»Ð¶Ð½Ð° Ð±ÑÑÑ Ð¿ÑÐ±Ð»Ð¸ÑÐ½Ð¾Ð¹.
+    """Сводная аналитика: оплаты, возвраты, удержание, тарифы, стоимость клиента."""
+    # Только для админа: сводка по выручке и удержанию не должна быть публичной.
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     c = db()
@@ -2158,7 +2159,7 @@ async def analytics_api(request):
         if (row["sub_until"] or 0) > now:
             active += 1
     trials = c.execute("SELECT COUNT(*) n FROM users WHERE trial_until IS NOT NULL").fetchone()["n"]
-    # ÑÐ´ÐµÑÐ¶Ð°Ð½Ð¸Ðµ: Ð¸Ð· Ð¿Ð»Ð°ÑÑÑÐ¸Ñ Ð·Ð° 30 Ð´Ð½ÐµÐ¹ ÑÐºÐ¾Ð»ÑÐºÐ¾ Ð¿ÑÐ¾Ð´Ð»Ð¸Ð»Ð¸ÑÑ (ÑÐ¾Ð²ÐµÑÑÐ¸Ð»Ð¸ Ð²ÑÐ¾ÑÑÑ Ð¾Ð¿Ð»Ð°ÑÑ)
+    # удержание: из платящих за 30 дней сколько продлились (совершили вторую оплату)
     payers = c.execute("SELECT uid, COUNT(*) n FROM payments WHERE status='paid' GROUP BY uid").fetchall()
     repeat = sum(1 for r in payers if r["n"] > 1)
     gross = last30["s"]
@@ -2190,7 +2191,7 @@ async def analytics_api(request):
 
 
 async def payments_api(request):
-    """Ð¡ÑÐ°ÑÐ¸ÑÑÐ¸ÐºÐ° Ð¿Ð»Ð°ÑÐµÐ¶ÐµÐ¹ Ð¸ ÑÐ¾ÑÑÐ¾ÑÐ½Ð¸Ðµ ÐºÐ»Ð¸ÐµÐ½ÑÐ¾Ð² (ops)."""
+    """Статистика платежей и состояние клиентов (ops)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     now = int(time.time())
@@ -2219,14 +2220,14 @@ async def payments_api(request):
 
 
 async def db_api(request):
-    """Ð¡Ð¾ÑÑÐ¾ÑÐ½Ð¸Ðµ ÐÐ Ð¿Ð¾ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ (ops)."""
+    """Состояние БД по пользователю (ops)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     uid = int(request.query.get("uid", "0"))
     u = get_user(uid)
     with db() as c:
         pays = [dict(r) for r in c.execute("SELECT * FROM payments WHERE uid=? ORDER BY ts DESC LIMIT 10", (uid,)).fetchall()]
-    # ÐºÐ°ÑÑÐ° Ð´Ð¾Ð»Ð¶Ð½Ð° Ð¾ÑÑÐ°Ð¶Ð°ÑÑ ÑÐµÐ°Ð»ÑÐ½Ð¾Ðµ ÑÐ¾ÑÑÐ¾ÑÐ½Ð¸Ðµ Ð½Ð¾Ð´, Ð¸Ð½Ð°ÑÐµ Ð² Ð½ÐµÐ¹ ÐºÐ¾Ð¿ÑÑÑÑ Ð¼ÑÑÑÐ²ÑÐµ uuid
+    # карта должна отражать реальное состояние нод, иначе в ней копятся мёртвые uuid
     try:
         await xray_admin.recover_map()
     except Exception as e:
@@ -2237,7 +2238,7 @@ async def db_api(request):
                               "clients": xray_admin._load_map()})
 
 async def refund_api(request):
-    """ÐÐ°ÑÐ¸ÐºÑÐ¸ÑÐ¾Ð²Ð°ÑÑ Ð²Ð¾Ð·Ð²ÑÐ°Ñ: Ð¿Ð»Ð°ÑÑÐ¶ -> refunded, Ð´Ð¾ÑÑÑÐ¿ ÑÐ½ÑÑÑ, ÐºÐ»Ð¸ÐµÐ½ÑÐ° ÑÐ½ÐµÑÑÐ¸ (ops)."""
+    """Зафиксировать возврат: платёж -> refunded, доступ снять, клиента снести (ops)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     uid = int(request.query.get("uid", "0"))
@@ -2259,10 +2260,10 @@ async def refund_api(request):
                 logged = True
         else:
             logged = False
-    # Ð´Ð¾ÑÑÑÐ¿ ÑÐ½Ð¸Ð¼Ð°ÐµÐ¼ Ð¿Ð¾Ð»Ð½Ð¾ÑÑÑÑ: Ð¸ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ, Ð¸ ÑÑÐ¸Ð°Ð»
+    # доступ снимаем полностью: и подписку, и триал
     set_user(uid, sub_until=0, trial_until=0, trial_used=1, refunded=1)
     u = get_user(uid)
-    # ÐºÐ»Ð¸ÐµÐ½ÑÐ° Xray ÑÐ½Ð¾ÑÐ¸Ð¼ Ñ Ð½Ð¾Ð´
+    # клиента Xray сносим с нод
     removed = False
     if u.get("uuid"):
         try:
@@ -2276,7 +2277,7 @@ async def refund_api(request):
 
 
 async def cleanup_api(request):
-    """ÐÐ°Ð¿ÑÑÑÐ¸ÑÑ Ð¿ÑÐ¾ÑÐ¾Ð´ Ð¾ÑÐ¸ÑÑÐºÐ¸ Ð²ÑÑÑÐ½ÑÑ + Ð¿Ð¾ÐºÐ°Ð·Ð°ÑÑ ÑÐ¾ÑÑÐ¾ÑÐ½Ð¸Ðµ (ops)."""
+    """Запустить проход очистки вручную + показать состояние (ops)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     try:
@@ -2290,7 +2291,7 @@ async def cleanup_api(request):
                               "clients": xray_admin._load_map()})
 
 async def diag_api(request):
-    """ÐÐ¸Ð°Ð³Ð½Ð¾ÑÑÐ¸ÐºÐ°: Ð¿ÑÐ¾Ð³Ð½Ð°ÑÑ recover_map Ð¸ Ð²ÐµÑÐ½ÑÑÑ ÑÑÐµÐ¹ÑÐ±ÐµÐº, ÐµÑÐ»Ð¸ ÑÑÐ¾-ÑÐ¾ Ð¿Ð°Ð´Ð°ÐµÑ."""
+    """Диагностика: прогнать recover_map и вернуть трейсбек, если что-то падает."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     out = {"map_path": MAP_PATH, "db_path": DB_PATH, "ssh_hosts": xray_admin.SSH_HOSTS,
@@ -2310,7 +2311,7 @@ async def diag_api(request):
     return web.json_response(out)
 
 async def clients_api(request):
-    """Ð¡Ð¿Ð¸ÑÐ¾Ðº ÐºÐ»Ð¸ÐµÐ½ÑÐ¾Ð², Ð·Ð°Ð²ÐµÐ´ÑÐ½Ð½ÑÑ Ð½Ð° Ð½Ð¾Ð´Ð°Ñ."""
+    """Список клиентов, заведённых на нодах."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     return web.json_response({"clients": xray_admin._load_map()})
@@ -2319,12 +2320,12 @@ _nodes_cache = {"ts": 0, "rows": []}
 
 
 async def nodes_api(request):
-    """ÐÐ¾ÑÐ¾Ð²Ð½Ð¾ÑÑÑ Ð½Ð¾Ð´: Ð¿Ð¾Ð»Ð½ÑÐ¹ ÑÐ¿Ð¸ÑÐ¾Ðº Ð¼Ð°ÑÑÑÑÑÐ¾Ð² + Ð¸Ñ Ð¶Ð¸Ð²Ð¾Ðµ ÑÐ¾ÑÑÐ¾ÑÐ½Ð¸Ðµ.
+    """Готовность нод: полный список маршрутов + их живое состояние.
 
-    Ð Ð°Ð½ÑÑÐµ Ð¾ÑÐ²ÐµÑ ÑÐ¾Ð´ÐµÑÐ¶Ð°Ð» ÑÐ¾Ð»ÑÐºÐ¾ ÑÐµ ÑÐ¾ÑÑÑ, Ð´Ð¾ ÐºÐ¾ÑÐ¾ÑÑÑ Ð´Ð¾ÑÑÐ» SSH-Ð¾Ð¿ÑÐ¾Ñ: Ð¿ÑÐ¸
-    Ð½ÐµÐ´Ð¾ÑÑÑÐ¿Ð½Ð¾Ð¼ SSH ÑÐ¿Ð¸ÑÐ¾Ðº Ð²ÑÐ³Ð»ÑÐ´ÐµÐ» Ð¿ÑÑÑÑÐ¼ (2 Ð¸Ð· 7), ÑÐ¾ÑÑ Ð¼Ð°ÑÑÑÑÑÑ ÑÐ°Ð±Ð¾ÑÐ°Ð»Ð¸.
-    Ð¢ÐµÐ¿ÐµÑÑ Ð¾ÑÐ´Ð°ÑÐ¼ Ð²ÑÐµ Ð¼Ð°ÑÑÑÑÑÑ Ð¸Ð· ÐºÐ¾Ð½ÑÐ¸Ð³ÑÑÐ°ÑÐ¸Ð¸, Ð° SSH-ÑÑÐ°ÑÑÑ Ð½Ð°ÐºÐ»Ð°Ð´ÑÐ²Ð°ÐµÐ¼
-    ÑÐ²ÐµÑÑÑ; ÑÐ°Ð¹Ð¼Ð°ÑÑ ÑÐ½Ð¸Ð¶ÐµÐ½, ÑÑÐ¾Ð±Ñ Ð·Ð°Ð¿ÑÐ¾Ñ Ð½Ðµ Ð²Ð¸ÑÐµÐ» Ð´Ð¾Ð»ÑÑÐµ ÐºÐ»Ð¸ÐµÐ½ÑÑÐºÐ¾Ð³Ð¾.
+    Раньше ответ содержал только те хосты, до которых дошёл SSH-опрос: при
+    недоступном SSH список выглядел пустым (2 из 7), хотя маршруты работали.
+    Теперь отдаём все маршруты из конфигурации, а SSH-статус накладываем
+    сверху; таймаут снижен, чтобы запрос не висел дольше клиентского.
     """
     now = int(time.time())
     cached_ok = now - _nodes_cache["ts"] < 60 and _nodes_cache["rows"]
@@ -2362,7 +2363,7 @@ async def nodes_api(request):
     })
 
 async def speed_api(request):
-    """GET /api/speed â Ð·Ð°Ð´ÐµÑÐ¶ÐºÐ¸ Ð´Ð¾ Ð½Ð¾Ð´; ?download=1 Ð¾ÑÐ´Ð°ÑÑ ÑÐµÑÑÐ¾Ð²ÑÐ¹ Ð¿Ð¾ÑÐ¾Ðº Ð´Ð»Ñ ÑÐµÑÑÐ½Ð¾Ð³Ð¾ Ð·Ð°Ð¼ÐµÑÐ°."""
+    """GET /api/speed — задержки до нод; ?download=1 отдаёт тестовый поток для честного замера."""
     if request.query.get("download") == "1":
         size = 1024 * 1024
         try:
@@ -2370,7 +2371,7 @@ async def speed_api(request):
         except Exception:
             pass
         size = max(64 * 1024, min(size, 8 * 1024 * 1024))
-        # Ð¡Ð»ÑÑÐ°Ð¹Ð½ÑÐµ Ð±Ð°Ð¹ÑÑ: ÑÐ¶Ð°ÑÐ¸Ðµ Ð½Ðµ Ð¸ÑÐºÐ°Ð¶Ð°ÐµÑ Ð·Ð°Ð¼ÐµÑ.
+        # Случайные байты: сжатие не искажает замер.
         chunk = os.urandom(64 * 1024)
         count = size // len(chunk)
 
@@ -2394,7 +2395,7 @@ async def speed_api(request):
 
 @web.middleware
 async def error_mw(request, handler):
-    """ÐÑÐ±Ð°Ñ Ð½ÐµÐ¾Ð±ÑÐ°Ð±Ð¾ÑÐ°Ð½Ð½Ð°Ñ Ð¾ÑÐ¸Ð±ÐºÐ° â 500 Ñ ÑÑÐµÐ¹ÑÐ±ÐµÐºÐ¾Ð¼ Ð² Ð¾ÑÐ²ÐµÑÐµ (Ð² Ð¿ÑÐ¾Ð´Ðµ ÑÑÐ¾ ÑÐ¸Ð½Ð¸ÑÑÑ Ð±ÑÑÑÑÐ¾)."""
+    """Любая необработанная ошибка — 500 с трейсбеком в ответе (в проде это чинится быстро)."""
     try:
         return await handler(request)
     except web.HTTPException:
@@ -2417,8 +2418,8 @@ async def client_bootstrap_api(request):
     install_key = ip + ":" + install[:16]
     hits = [t for t in BOOTSTRAP_WINDOW.get(install_key, []) if now - t < 3600]
     ip_hits = [t for t in BOOTSTRAP_WINDOW.get(ip, []) if now - t < 3600]
-    # ÐÐ¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ð¸ Ð¼Ð¾Ð±Ð¸Ð»ÑÐ½ÑÑ Ð¾Ð¿ÐµÑÐ°ÑÐ¾ÑÐ¾Ð² ÑÐ°ÑÑÐ¾ Ð´ÐµÐ»ÑÑ Ð¾Ð´Ð¸Ð½ Ð²Ð½ÐµÑÐ½Ð¸Ð¹ IP (CGNAT),
-    # Ð¿Ð¾ÑÑÐ¾Ð¼Ñ Ð»Ð¸Ð¼Ð¸ÑÐ¸ÑÑÐµÐ¼ Ð¾ÑÐ´ÐµÐ»ÑÐ½Ð¾ ÑÑÑÐ°Ð½Ð¾Ð²ÐºÑ Ð¸ Ð¾ÑÑÐ°Ð²Ð»ÑÐµÐ¼ ÑÐ¸ÑÐ¾ÐºÐ¸Ð¹ Ð¾Ð±ÑÐ¸Ð¹ Ð¿ÑÐµÐ´ÐµÐ» Ð¿Ð¾ IP.
+    # Пользователи мобильных операторов часто делят один внешний IP (CGNAT),
+    # поэтому лимитируем отдельно установку и оставляем широкий общий предел по IP.
     if len(hits) >= 8 or len(ip_hits) >= 60:
         return web.json_response({"ok": False, "error": "bootstrap limit"}, status=429)
     hits.append(now); BOOTSTRAP_WINDOW[install_key] = hits
@@ -2428,8 +2429,8 @@ async def client_bootstrap_api(request):
     if state_of(u)[0] == "none":
         set_user(uid, trial_until=now + 7200, trial_used=1)
         u = get_user(uid)
-    # ÐÐ»Ð¸ÐµÐ½Ñ Ð¾Ð±ÑÐ·Ð°Ð½ Ð±ÑÑÑ Ð¿ÑÐ¾Ð²Ð¸Ð¶ÐµÐ½ Ð½Ð° Ð½Ð¾Ð´Ð°Ñ: Ð¸Ð½Ð°ÑÐµ Reality Ð¾ÑÐºÐ»Ð¾Ð½Ð¸Ñ UUID Ð¸ ÑÑÐ°ÑÐ¸ÐºÐ° Ð½Ðµ Ð±ÑÐ´ÐµÑ,
-    # ÑÐ¾ÑÑ Ð·Ð½Ð°ÑÐ¾Ðº VPN Ð½Ð° ÑÐµÐ»ÐµÑÐ¾Ð½Ðµ ÑÐ¶Ðµ Ð³Ð¾ÑÐ¸Ñ.
+    # Клиент обязан быть провижен на нодах: иначе Reality отклонит UUID и трафика не будет,
+    # хотя значок VPN на телефоне уже горит.
     try:
         prov = await provision(uid)
     except Exception as e:
@@ -2444,15 +2445,15 @@ async def client_bootstrap_api(request):
     st, until = state_of(u)
     return web.json_response({"ok": True, "bootstrap": True, "config": cfg, "server": server,
                               "routes": routes,
-                              "until": until, "uid": uid, "days": 0, "plan": "ÐÐµÑÐ²Ð¸ÑÐ½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿",
+                              "until": until, "uid": uid, "days": 0, "plan": "Первичный доступ",
                               "ping": route_ping(server), "device": token, "uuid": u["uuid"]},
                              headers={"Cache-Control": "no-store"})
 
 async def promo_redeem_api(request):
-    """POST /api/promo/redeem â Ð°ÐºÑÐ¸Ð²Ð°ÑÐ¸Ñ Ð¿ÑÐ¾Ð¼Ð¾ÐºÐ¾Ð´Ð° Ð¸Ð· Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ñ.
+    """POST /api/promo/redeem — активация промокода из приложения.
 
-    Ð¢ÐµÐ»Ð¾: {"device": "<ÑÐ¾ÐºÐµÐ½ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð°>", "code": "<ÐºÐ¾Ð´>"}.
-    ÐÑÐ¾Ð´Ð»ÐµÐ²Ð°ÐµÑ Ð´Ð¾ÑÑÑÐ¿ ÑÐ¾Ð³Ð¾ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð°, ÐºÐ¾ÑÐ¾ÑÐ¾Ðµ Ð°ÐºÑÐ¸Ð²Ð¸ÑÑÐµÑ ÐºÐ¾Ð´.
+    Тело: {"device": "<токен устройства>", "code": "<код>"}.
+    Продлевает доступ того устройства, которое активирует код.
     """
     try:
         body = await request.json()
@@ -2469,7 +2470,7 @@ async def promo_redeem_api(request):
         ok, msg, hours, label = promo_codes.redeem(c, code, uid)
         if not ok:
             return web.json_response({"ok": False, "error": msg}, status=400)
-        # ÐÑÐ¾Ð´Ð»ÐµÐ²Ð°ÐµÐ¼ Ð´Ð¾ÑÑÑÐ¿: Ðº ÑÐµÐºÑÑÐµÐ¼Ñ ÑÑÐ¾ÐºÑ Ð¸Ð»Ð¸, ÐµÑÐ»Ð¸ ÐµÐ³Ð¾ Ð½ÐµÑ, Ð¾Ñ ÑÐµÐºÑÑÐµÐ³Ð¾ Ð¼Ð¾Ð¼ÐµÐ½ÑÐ°.
+        # Продлеваем доступ: к текущему сроку или, если его нет, от текущего момента.
         u = get_user(uid)
         now = int(time.time())
         base = max(u.get("sub_until", 0), now)
@@ -2486,14 +2487,14 @@ async def promo_redeem_api(request):
 
 
 async def promo_gen_api(request):
-    """POST /api/promo/gen â Ð³ÐµÐ½ÐµÑÐ°ÑÐ¸Ñ Ð¿ÑÐ¾Ð¼Ð¾ÐºÐ¾Ð´Ð¾Ð² (ÑÐ¾Ð»ÑÐºÐ¾ Ð°Ð´Ð¼Ð¸Ð½).
+    """POST /api/promo/gen — генерация промокодов (только админ).
 
-    Ð¢ÐµÐ»Ð¾: {"type": "d7", "count": 10, "ttl": 0, "total": 1, "prefix": "ZD", "note": ""}.
-    type â ÐºÐ»ÑÑ Ð¸Ð· promo_codes.PROMO_TYPES. total â ÑÐºÐ¾Ð»ÑÐºÐ¾ ÑÐ°Ð· Ð¼Ð¾Ð¶Ð½Ð¾ Ð¿ÑÐ¸Ð¼ÐµÐ½Ð¸ÑÑ ÐºÐ¾Ð´
-    (0 = Ð±ÐµÐ· Ð¾Ð³ÑÐ°Ð½Ð¸ÑÐµÐ½Ð¸Ñ). ttl â ÑÑÐ¾Ðº Ð¶Ð¸Ð·Ð½Ð¸ ÐºÐ¾Ð´Ð° Ð² ÑÐ°ÑÐ°Ñ (0 = Ð±ÐµÑÑÑÐ¾ÑÐ½ÑÐ¹).
+    Тело: {"type": "d7", "count": 10, "ttl": 0, "total": 1, "prefix": "ZD", "note": ""}.
+    type — ключ из promo_codes.PROMO_TYPES. total — сколько раз можно применить код
+    (0 = без ограничения). ttl — срок жизни кода в часах (0 = бессрочный).
 
-    ÐÑÐ¶ÐµÐ½ Ð´Ð»Ñ ÑÐ°Ð·Ð´Ð°ÑÐ¸ ÐºÐ¾Ð´Ð¾Ð² Ð·Ð½Ð°ÐºÐ¾Ð¼ÑÐ¼ Ð¸ Ð´Ð»Ñ Ð¿ÑÐ¸Ð·Ð¾Ð² ÑÐ¾Ð·ÑÐ³ÑÑÑÐ°: ÐºÐ¾Ð´Ñ Ð²ÑÐ´Ð°ÑÑÑÑ
-    ÑÐ¿Ð¸ÑÐºÐ¾Ð¼, Ð¿ÑÐ¸Ð¼ÐµÐ½ÑÑÑÑÑ Ð² Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸ ÑÐµÑÐµÐ· /api/promo/redeem.
+    Нужен для раздачи кодов знакомым и для призов розыгрыша: коды выдаются
+    списком, применяются в приложении через /api/promo/redeem.
     """
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
@@ -2528,10 +2529,10 @@ async def promo_gen_api(request):
 
 
 async def client_config_api(request):
-    """GET /api/client-config?device=<token>[&route=<Ð¸Ð¼Ñ Ð¼Ð°ÑÑÑÑÑÐ°>] â ÐºÐ¾Ð½ÑÐ¸Ð³ Ð´Ð»Ñ ÐºÐ»Ð¸ÐµÐ½ÑÐ°.
+    """GET /api/client-config?device=<token>[&route=<имя маршрута>] — конфиг для клиента.
 
-    ÐÐ»Ð¸ÐµÐ½Ñ Ð¿ÐµÑÐµÐ±Ð¸ÑÐ°ÐµÑ Ð¼Ð°ÑÑÑÑÑÑ: ÐµÑÐ»Ð¸ ÑÐµÐºÑÑÐ¸Ð¹ Ð½Ðµ Ð´Ð°ÑÑ ÑÑÐ°ÑÐ¸ÐºÐ°, Ð¾Ð½ Ð¿ÑÐ¾ÑÐ¸Ñ
-    ÑÐ»ÐµÐ´ÑÑÑÐ¸Ð¹ Ð¿Ð¾ Ð¸Ð¼ÐµÐ½Ð¸. Ð¢Ð°Ðº Ð¿ÐµÑÐµÐ¶Ð¸Ð²Ð°ÐµÐ¼ Ð·Ð°ÑÐµÐ·Ð°Ð½Ð½ÑÐ¹ Ñ Ð¿ÑÐ¾Ð²Ð°Ð¹Ð´ÐµÑÐ° Ð¼Ð°ÑÑÑÑÑ.
+    Клиент перебирает маршруты: если текущий не даёт трафика, он просит
+    следующий по имени. Так переживаем зарезанный у провайдера маршрут.
     """
     token = request.query.get("device", "").strip()
     route = request.query.get("route", "").strip()
@@ -2543,7 +2544,7 @@ async def client_config_api(request):
     u = get_user(uid)
     st, until = state_of(u)
     if st == "none":
-        # ÐÐµÑÐ²Ð¸ÑÐ½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿ (bootstrap) Ð¿ÑÐ¾Ð´Ð»ÐµÐ²Ð°ÐµÐ¼: ÑÑÐ¾ ÑÐ¾Ñ Ð¶Ðµ ÐºÐ»Ð¸ÐµÐ½Ñ, ÑÑÐ¾ Ð² Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸.
+        # Первичный доступ (bootstrap) продлеваем: это тот же клиент, что в приложении.
         if uid < 0:
             now2 = int(time.time())
             ip = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
@@ -2575,7 +2576,7 @@ async def client_config_api(request):
                               "uuid": u["uuid"]})
 
 async def payments_history_api(request):
-    """GET /api/payments/history?device=<token> â Ð¸ÑÑÐ¾ÑÐ¸Ñ Ð¿Ð»Ð°ÑÐµÐ¶ÐµÐ¹ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ."""
+    """GET /api/payments/history?device=<token> — история платежей пользователя."""
     token = request.query.get("device", "").strip()
     uid = uid_by_device(token)
     if not uid:
@@ -2586,9 +2587,9 @@ async def payments_history_api(request):
     return web.json_response({"ok": True, "payments": out})
 
 async def member_check_api(request):
-    """ÐÑÐ¾Ð²ÐµÑÐºÐ° Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ¸ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ Ð½Ð° ÐºÐ°Ð½Ð°Ð»Ñ ÑÐµÑÐ²Ð¸ÑÐ° (Ð´Ð»Ñ Ð±Ð¾Ð½ÑÑÐ° Ð² ÐÐÐÐ¢ÐÐÐ¡Ð¢).
+    """Проверка подписки пользователя на каналы сервиса (для бонуса в ПОДТЕКСТ).
 
-    GET /api/member/check?uid=<telegram_id> â Ð¿Ð¾Ð´Ð¿Ð¸ÑÐ°Ð½ Ð»Ð¸ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ ÑÐ¾ÑÑ Ð±Ñ Ð½Ð° Ð¾Ð´Ð¸Ð½ ÐºÐ°Ð½Ð°Ð».
+    GET /api/member/check?uid=<telegram_id> — подписан ли пользователь хотя бы на один канал.
     """
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
@@ -2617,7 +2618,7 @@ async def member_check_api(request):
 
 
 async def nodediag_api(request):
-    """ÐÐ¸Ð°Ð³Ð½Ð¾ÑÑÐ¸ÐºÐ° Ð½Ð¾Ð´: Ð³Ð´Ðµ ÑÐ°Ð±Ð¾ÑÐ¸Ð¹ ÐºÐ¾Ð½ÑÐ¸Ð³ Xray Ð¸ ÐµÑÑÑ Ð»Ð¸ ÑÐ°Ð¼ ÐºÐ»Ð¸ÐµÐ½Ñ (ops)."""
+    """Диагностика нод: где рабочий конфиг Xray и есть ли там клиент (ops)."""
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     try:
@@ -2627,7 +2628,7 @@ async def nodediag_api(request):
 
 
 def app_version_api(request):
-    """Ð¢ÐµÐºÑÑÐ°Ñ Ð²ÐµÑÑÐ¸Ñ Android-ÐºÐ»Ð¸ÐµÐ½ÑÐ°: ÐºÐ»Ð¸ÐµÐ½Ñ ÑÐ¿ÑÐ°ÑÐ¸Ð²Ð°ÐµÑ Ð¾Ð±Ð½Ð¾Ð²Ð»ÐµÐ½Ð¸Ðµ Ð¿Ð¾ ÑÑÐ¾Ð¼Ñ Ð°Ð´ÑÐµÑÑ."""
+    """Текущая версия Android-клиента: клиент спрашивает обновление по этому адресу."""
     return web.json_response({
         "ok": True,
         "version_code": APK_VERSION_CODE,
@@ -2692,17 +2693,17 @@ CLEANUP_STATE = {"last_run": 0, "last_error": "", "runs": 0, "removed": 0, "chec
 
 
 async def cleanup_once():
-    """ÐÐ´Ð¸Ð½ Ð¿ÑÐ¾ÑÐ¾Ð´: ÑÐ±ÑÐ°ÑÑ Ñ Ð½Ð¾Ð´ ÐºÐ»Ð¸ÐµÐ½ÑÐ¾Ð², Ñ ÐºÐ¾ÑÐ¾ÑÑÑ Ð¸ÑÑÑÐº Ð´Ð¾ÑÑÑÐ¿."""
+    """Один проход: убрать с нод клиентов, у которых истёк доступ."""
     now = int(time.time())
     with db() as c:
-        # ÐºÐ»Ð¸ÐµÐ½Ñ ÑÐ½Ð¾ÑÐ¸Ð¼ ÑÐ¾Ð»ÑÐºÐ¾ ÐºÐ¾Ð³Ð´Ð° Ð¸ÑÑÑÐº Ð ÑÑÐ¸Ð°Ð», Ð Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ°.
-        # Ð£ÑÐ»Ð¾Ð²Ð¸Ðµ OR ÑÐ½Ð¾ÑÐ¸Ð»Ð¾ Ð±Ñ ÐºÐ»Ð¸ÐµÐ½ÑÐ° Ñ Ð¾Ð¿Ð»Ð°ÑÐ¸Ð²ÑÐ¸Ñ, Ñ ÐºÐ¾ÑÐ¾ÑÑÑ Ð¸ÑÑÑÐº ÑÑÐ¸Ð°Ð».
+        # клиент сносим только когда истёк И триал, И подписка.
+        # Условие OR сносило бы клиента у оплативших, у которых истёк триал.
         rows = c.execute(
             "SELECT uid, uuid FROM users WHERE uuid!='' AND provisioned=1 "
             "AND (sub_until<=0 OR sub_until<?) AND (trial_until<=0 OR trial_until<?)",
             (now, now)).fetchall()
     CLEANUP_STATE["checked"] = len(rows)
-    # ÑÐ¸ÑÐ¾ÑÑ: ÐºÐ»Ð¸ÐµÐ½ÑÑ Ð½Ð° Ð½Ð¾Ð´Ð°Ñ, ÐºÐ¾ÑÐ¾ÑÑÑ Ð±Ð¾Ð»ÑÑÐµ Ð½ÐµÑ Ð² ÐÐ (ÑÐµÑÑÑ, ÑÑÑÐ½ÑÐµ ÑÐ´Ð°Ð»ÐµÐ½Ð¸Ñ)
+    # сироты: клиенты на нодах, которых больше нет в БД (тесты, ручные удаления)
     try:
         with db() as c:
             live = {r["uuid"] for r in c.execute("SELECT uuid FROM users WHERE uuid!='' AND (sub_until>? OR trial_until>?)", (now, now)).fetchall()}
@@ -2719,7 +2720,7 @@ async def cleanup_once():
             set_user(r["uid"], provisioned=0)
             CLEANUP_STATE["removed"] += 1
             log.info("cleanup uid=%s uuid=%s", r["uid"], r["uuid"])
-    # Ð¢ÐµÑÑÐ¾Ð²ÑÐµ Ð·Ð°Ð¿Ð¸ÑÐ¸ (uid <= 0) â Ð¾Ñ Ð½Ð¸Ñ ÑÐ»Ð¸ ÑÐ²ÐµÐ´Ð¾Ð¼Ð»ÐµÐ½Ð¸Ñ Ñ "chat not found".
+    # Тестовые записи (uid <= 0) — от них шли уведомления с "chat not found".
     try:
         with db() as c:
             n = c.execute("DELETE FROM users WHERE uid <= 0").rowcount
@@ -2731,7 +2732,7 @@ async def cleanup_once():
 
 
 async def cleanup_loop():
-    """ÐÐµÑÐ²ÑÐ¹ Ð¿ÑÐ¾ÑÐ¾Ð´ â ÑÑÐ°Ð·Ñ Ð¿ÑÐ¸ ÑÑÐ°ÑÑÐµ, Ð´Ð°Ð»ÑÑÐµ ÑÐ°Ð· Ð² ÑÐ°Ñ."""
+    """Первый проход — сразу при старте, дальше раз в час."""
     while True:
         try:
             await cleanup_once()
@@ -2744,7 +2745,7 @@ async def cleanup_loop():
         await asyncio.sleep(3600)
 
 
-# ---------------- ÐÐ¸Ð²Ð¾Ð¹ failover Ð¼Ð°ÑÑÑÑÑÐ¾Ð² ----------------
+# ---------------- Живой failover маршрутов ----------------
 async def refresh_route_health():
     nodes=list(_load_nodes())
     vals=await asyncio.gather(*[probe_node(n.get("host"), int(n.get("port",443)), timeout=3.0, rounds=2) for n in nodes])
@@ -2761,10 +2762,10 @@ async def route_health_loop():
         except Exception as e: log.warning("route health: %s",e)
         await asyncio.sleep(ROUTE_PROBE_INTERVAL)
 
-# ---------------- ÐÐ¸Ð´Ð¶ÐµÑ ÑÑÐ°ÑÑÑÐ° ----------------
+# ---------------- Виджет статуса ----------------
 WIDGET_HTML = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ð¡ÑÐ°ÑÑÑ ÑÐµÑÐ²Ð¸ÑÐ°</title>
+<title>Статус сервиса</title>
 <style>body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
 background:transparent;color:#111}
 .card{padding:14px 16px;border:1px solid #e3e6ea;border-radius:12px;background:#fff}
@@ -2773,33 +2774,33 @@ h3{margin:0 0 8px;font-size:14px;font-weight:600}
 ul{margin:8px 0 0;padding-left:18px}li{margin:2px 0}
 .small{color:#5f6368;font-size:12px;margin-top:8px}
 a{color:#1a73e8}</style></head><body>
-<div class="card" id="c">ÐÐ°Ð³ÑÑÐ·ÐºÐ°â¦</div>
+<div class="card" id="c">Загрузка…</div>
 <script>
 fetch("__API__/api/nodes").then(r=>r.json()).then(d=>{
   var t=d.transports_live||{},live=d.routes_live,total=d.routes_total;
-  var s='<h3>Ð¡ÑÐ°ÑÑÑ ÑÐµÑÐ²Ð¸ÑÐ°</h3>';
-  s+='<div class="'+(live>0?'ok':'bad')+'">ÐÐ°ÑÑÑÑÑÐ¾Ð² Ð² ÑÐ°Ð±Ð¾ÑÐµ: '+live+' Ð¸Ð· '+total+'</div>';
+  var s='<h3>Статус сервиса</h3>';
+  s+='<div class="'+(live>0?'ok':'bad')+'">Маршрутов в работе: '+live+' из '+total+'</div>';
   s+='<ul>';
-  for(var k in t){s+='<li>'+k.toUpperCase()+' â '+t[k]+'</li>';}
-  s+='</ul><div class="small">ÐÐ±Ð½Ð¾Ð²Ð»ÐµÐ½Ð¾ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸</div>';
+  for(var k in t){s+='<li>'+k.toUpperCase()+' — '+t[k]+'</li>';}
+  s+='</ul><div class="small">Обновлено автоматически</div>';
   document.getElementById('c').innerHTML=s;
-}).catch(function(){document.getElementById('c').innerHTML='<div class="bad">Ð¡ÑÐ°ÑÑÑ Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð¾ Ð½ÐµÐ´Ð¾ÑÑÑÐ¿ÐµÐ½</div>';});
+}).catch(function(){document.getElementById('c').innerHTML='<div class="bad">Статус временно недоступен</div>';});
 </script></body></html>"""
 
 
 async def widget_page(request):
-    """ÐÐ¸Ð´Ð¶ÐµÑ ÑÑÐ°ÑÑÑÐ° Ð´Ð»Ñ Ð²ÑÑÑÐ°Ð¸Ð²Ð°Ð½Ð¸Ñ Ð½Ð° ÑÑÐ¾ÑÐ¾Ð½Ð½Ð¸Ðµ ÑÐ°Ð¹ÑÑ (ÐµÑÑÐµÑÑÐ²ÐµÐ½Ð½ÑÐµ Ð±ÑÐº-Ð»Ð¸Ð½ÐºÐ¸)."""
+    """Виджет статуса для встраивания на сторонние сайты (естественные бэк-линки)."""
     api = str(request.url.with_query(None)).rsplit("/", 1)[0]
     html = WIDGET_HTML.replace("__API__", api)
     return web.Response(text=html, content_type="text/html")
 
 
 async def status_page(request):
-    """Ð¡ÑÐ°ÑÑÑ Ð¼Ð°ÑÑÑÑÑÐ¾Ð².
+    """Статус маршрутов.
 
-    Ð Ð°Ð½ÑÑÐµ ÑÑÐ¸ÑÐ°Ð»Ð¸ÑÑ ÑÐ¾Ð»ÑÐºÐ¾ ÑÐ·Ð»Ñ, Ð¿Ð¾Ð¿Ð°Ð²ÑÐ¸Ðµ Ð² ROUTE_HEALTH, Ð¸Ð·-Ð·Ð° ÑÐµÐ³Ð¾ /status
-    Ð¸ Ð²Ð¸Ð´Ð¶ÐµÑ Ð¼Ð¾Ð³Ð»Ð¸ Ð¿Ð¾ÐºÐ°Ð·ÑÐ²Ð°ÑÑ ÑÐ°Ð·Ð½ÑÐµ ÑÐ¸ÑÐ»Ð° Ñ /api/nodes. Ð¢ÐµÐ¿ÐµÑÑ Ð¸ÑÑÐ¾ÑÐ½Ð¸Ðº Ð¾Ð´Ð¸Ð½:
-    Ð²ÑÐµ Ð¼Ð°ÑÑÑÑÑÑ Ð¸Ð· ÐºÐ¾Ð½ÑÐ¸Ð³ÑÑÐ°ÑÐ¸Ð¸, Ð¶Ð¸Ð²Ð¾ÑÑÑ â Ð¸Ð· ÑÐ²ÐµÐ¶ÐµÐ¹ Ð¿ÑÐ¾Ð²ÐµÑÐºÐ¸.
+    Раньше считались только узлы, попавшие в ROUTE_HEALTH, из-за чего /status
+    и виджет могли показывать разные числа с /api/nodes. Теперь источник один:
+    все маршруты из конфигурации, живость — из свежей проверки.
     """
     if not ROUTE_HEALTH.get("rows"):
         await refresh_route_health()
@@ -2817,8 +2818,8 @@ async def status_page(request):
         "transports_live": by_type, "updated": ROUTE_HEALTH.get("updated"),
         "checks": ROUTE_HEALTH.get("checks")})
 
-# ---------------- ÐÐ¾Ð½Ð¸ÑÐ¾ÑÐ¸Ð½Ð³ ----------------
-WATCH_HOST = os.getenv("WATCH_HOST", "")     # Ð¾Ð¿ÑÐ¸Ð¾Ð½Ð°Ð»ÑÐ½ÑÐ¹ Ð²Ð½ÐµÑÐ½Ð¸Ð¹ host; Ð¾ÑÐ½Ð¾Ð²Ð½Ð°Ñ Ð¿ÑÐ¾Ð²ÐµÑÐºÐ° Ð²ÑÐµÐ³Ð´Ð° Ð»Ð¾ÐºÐ°Ð»ÑÐ½Ð°Ñ
+# ---------------- Мониторинг ----------------
+WATCH_HOST = os.getenv("WATCH_HOST", "")     # опциональный внешний host; основная проверка всегда локальная
 WATCH_INTERVAL = int(os.getenv("WATCH_INTERVAL", "300"))
 WATCH_STATE = {"last_ok": 0, "last_error": "", "fails": 0, "checks": 0}
 
@@ -2834,9 +2835,9 @@ def _get_session():
 
 
 async def _watch_once():
-    """ÐÑÐ¾Ð²ÐµÑÐ¸ÑÑ, ÑÑÐ¾ ÑÐ°Ð¹Ñ Ð¸ ÐºÐ»ÑÑÐµÐ²ÑÐµ ÑÐ½Ð´Ð¿Ð¾Ð¸Ð½ÑÑ Ð¾ÑÐ²ÐµÑÐ°ÑÑ."""
-    # ÐÐ½ÑÑÑÐµÐ½Ð½Ð¸Ð¹ watchdog Ð¿ÑÐ¾Ð²ÐµÑÑÐµÑ ÑÐ°Ð¼ Ð¿ÑÐ¾ÑÐµÑÑ ÑÐµÑÐµÐ· localhost. ÐÑÐ¾Ð²ÐµÑÐºÐ° Ð¿ÑÐ±Ð»Ð¸ÑÐ½Ð¾Ð³Ð¾
-    # Ð´Ð¾Ð¼ÐµÐ½Ð° Ð¿ÑÐ¸ ÑÐµÑÑÐ°ÑÑÐµ Railway Ð´Ð°Ð²Ð°Ð»Ð° Ð»Ð¾Ð¶Ð½ÑÐ¹ 502 Ð¸ Ð¼Ð¾Ð³Ð»Ð° ÑÑÐµÐ²Ð¾Ð¶Ð¸ÑÑ Ð°Ð´Ð¼Ð¸Ð½Ð¸ÑÑÑÐ°ÑÐ¾ÑÐ°.
+    """Проверить, что сайт и ключевые эндпоинты отвечают."""
+    # Внутренний watchdog проверяет сам процесс через localhost. Проверка публичного
+    # домена при рестарте Railway давала ложный 502 и могла тревожить администратора.
     url = f"http://127.0.0.1:{os.getenv('PORT', '8080')}/health"
     try:
         async with _get_session().get(url, timeout=aiohttp_session.ClientTimeout(total=15)) as r:
@@ -2850,14 +2851,14 @@ async def _watch_once():
         WATCH_STATE["fails"] += 1
         WATCH_STATE["last_error"] = str(e)[:200]
         log.error("watchdog failed (%s): %s", WATCH_STATE["fails"], e)
-        # ÑÑÐ¸ Ð¿ÑÐ¾Ð²Ð°Ð»Ð° Ð¿Ð¾Ð´ÑÑÐ´ â Ð¿Ð¸ÑÐµÐ¼ Ð°Ð´Ð¼Ð¸Ð½Ñ
+        # три провала подряд — пишем админу
         if WATCH_STATE["fails"] == 3 and BOT_TOKEN and ADMIN_ID:
             try:
                 bot = Bot(token=BOT_TOKEN)
                 await bot.send_message(
                     ADMIN_ID,
-                    "\u26a0\ufe0f VPN-Ð±Ð¾Ñ Ð½Ðµ Ð¾ÑÐ²ÐµÑÐ°ÐµÑ 3 Ð¿ÑÐ¾Ð²ÐµÑÐºÐ¸ Ð¿Ð¾Ð´ÑÑÐ´.\n"
-                    f"ÐÑÐ¸Ð±ÐºÐ°: {WATCH_STATE['last_error']}")
+                    "\u26a0\ufe0f VPN-бот не отвечает 3 проверки подряд.\n"
+                    f"Ошибка: {WATCH_STATE['last_error']}")
             except Exception as e2:
                 log.error("watchdog alert failed: %s", e2)
 
@@ -2872,25 +2873,25 @@ async def watch_loop():
         await asyncio.sleep(WATCH_INTERVAL)
 
 
-# ---------------- Mini App: Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ðº Telegram ----------------
+# ---------------- Mini App: подключение к Telegram ----------------
 GUIDE_VERSION = "1.0.12"
-GUIDE_HTML = ("<b>ð¡ ÐÐ°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ Ð´Ð¾ÑÑÑÐ¿ â Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ</b>\n\n"
+GUIDE_HTML = ("<b>🛡 Защищённый доступ — подключение</b>\n\n"
 "<b>Android</b>\n"
-f"1ï¸â£ Ð¡ÐºÐ°ÑÐ°Ð¹ÑÐµ Ð½Ð°Ñ ÐºÐ»Ð¸ÐµÐ½Ñ: https://{SUB_HOST}/download\n"
-"2ï¸â£ Ð Ð±Ð¾ÑÐµ Ð¾ÑÐºÑÐ¾Ð¹ÑÐµ /device Ð¸ Ð½Ð°Ð¶Ð¼Ð¸ÑÐµ Â«ÐÑÐºÑÑÑÑ Ð¸ Ð¿ÑÐ¸Ð²ÑÐ·Ð°ÑÑÂ».\n"
-"3ï¸â£ Ð Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ð¸ Ð½Ð°Ð¶Ð¼Ð¸ÑÐµ Ð±Ð¾Ð»ÑÑÑÑ ÐºÐ½Ð¾Ð¿ÐºÑ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ Ð¸ ÑÐ°Ð·ÑÐµÑÐ¸ÑÐµ Android ÑÐ¾Ð·Ð´Ð°ÑÑ VPN.\n\n"
-"ÐÐ»Ð¸ÐµÐ½Ñ Ð¿Ð¾Ð»ÑÑÐ°ÐµÑ ÑÐ¿Ð¸ÑÐ¾Ðº Ð¼Ð°ÑÑÑÑÑÐ¾Ð² (Reality Ð¸ XHTTP) Ð¸ ÑÐ°Ð¼ Ð¿ÐµÑÐµÐºÐ»ÑÑÐ°ÐµÑÑÑ Ð½Ð° ÑÐ¾Ñ, ÐºÐ¾ÑÐ¾ÑÑÐ¹ Ð¾ÑÐ²ÐµÑÐ°ÐµÑ: "
-"ÐµÑÐ»Ð¸ Ð²ÑÐ±ÑÐ°Ð½Ð½ÑÐ¹ Ð¼Ð°ÑÑÑÑÑ Ð½Ðµ Ð´Ð°ÑÑ ÑÑÐ°ÑÐ¸Ðº, Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸ Ð±ÐµÑÑÑ ÑÐ»ÐµÐ´ÑÑÑÐ¸Ð¹. "
-"ÐÐµÑÐµÐºÐ»ÑÑÐ°ÑÑ ÑÐµÑÐ²ÐµÑ Ð²ÑÑÑÐ½ÑÑ Ð¾Ð±ÑÑÐ½Ð¾ Ð½Ðµ ÑÑÐµÐ±ÑÐµÑÑÑ.\n\n"
-"Ð¡ÐµÑÐ²Ð¸Ñ Ð´Ð°ÑÑ Ð·Ð°ÑÐ¸ÑÑÐ½Ð½ÑÐ¹ ÐºÐ°Ð½Ð°Ð» Ð´Ð¾ Ð½Ð°ÑÐ¸Ñ ÑÐµÑÐ²ÐµÑÐ¾Ð². ÐÐ½ Ð½Ðµ ÑÑÐ¸Ð»Ð¸Ð²Ð°ÐµÑ ÑÐ°Ð´Ð¸Ð¾ÑÐ¸Ð³Ð½Ð°Ð» Ð¸ Ð½Ðµ ÑÐ°Ð±Ð¾ÑÐ°ÐµÑ, "
-"ÐµÑÐ»Ð¸ Ð¼Ð¾Ð±Ð¸Ð»ÑÐ½Ð°Ñ ÑÐµÑÑ ÑÐ°Ð¼Ð° Ð½ÐµÐ´Ð¾ÑÑÑÐ¿Ð½Ð°.\n\n"
-"<b>iPhone Ð¸ Ð´ÑÑÐ³Ð¸Ðµ ÑÑÑÑÐ¾Ð¹ÑÑÐ²Ð°</b>\n"
-f"ÐÑÐºÑÐ¾Ð¹ÑÐµ ÑÑÑÐ°Ð½Ð¸ÑÑ https://{SUB_HOST}/open-client Ð¸ Ð²ÑÐ±ÐµÑÐ¸ÑÐµ ÑÐ¾Ð²Ð¼ÐµÑÑÐ¸Ð¼Ð¾Ðµ Ð¿ÑÐ¸Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ.\n\n"
-"ÐÑÐ»Ð¸ ÑÐ¶Ðµ Ð²ÐºÐ»ÑÑÑÐ½ Proton VPN Ð¸Ð»Ð¸ Ð´ÑÑÐ³Ð¾Ð¹ VPN, Android Ð¿Ð¾Ð¿ÑÐ¾ÑÐ¸Ñ Ð¾ÑÐºÐ»ÑÑÐ¸ÑÑ ÐµÐ³Ð¾: Ð¾Ð´Ð½Ð¾Ð²ÑÐµÐ¼ÐµÐ½Ð½Ð¾ ÑÐ°Ð±Ð¾ÑÐ°ÐµÑ ÑÐ¾Ð»ÑÐºÐ¾ Ð¾Ð´Ð¸Ð½ VPN.\n\n"
-"ÐÐ¿Ð»Ð°ÑÐ° â Telegram Stars. Ð¡Ð¾ÑÑÐ¾ÑÐ½Ð¸Ðµ ÑÐµÑÐ²ÐµÑÐ¾Ð²: /status")
+f"1️⃣ Скачайте наш клиент: https://{SUB_HOST}/download\n"
+"2️⃣ В боте откройте /device и нажмите «Открыть и привязать».\n"
+"3️⃣ В приложении нажмите большую кнопку подключения и разрешите Android создать VPN.\n\n"
+"Клиент получает список маршрутов (Reality и XHTTP) и сам переключается на тот, который отвечает: "
+"если выбранный маршрут не даёт трафик, приложение автоматически берёт следующий. "
+"Переключать сервер вручную обычно не требуется.\n\n"
+"Сервис даёт защищённый канал до наших серверов. Он не усиливает радиосигнал и не работает, "
+"если мобильная сеть сама недоступна.\n\n"
+"<b>iPhone и другие устройства</b>\n"
+f"Откройте страницу https://{SUB_HOST}/open-client и выберите совместимое приложение.\n\n"
+"Если уже включён Proton VPN или другой VPN, Android попросит отключить его: одновременно работает только один VPN.\n\n"
+"Оплата — Telegram Stars. Состояние серверов: /status")
 
 async def publish_guide_once(bot: Bot):
-    """ÐÑÐ±Ð»Ð¸ÐºÑÐµÑ Ð¸Ð½ÑÑÑÑÐºÑÐ¸Ñ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ñ Ð² ÐºÐ°Ð½Ð°Ð» Ð¾Ð´Ð¸Ð½ ÑÐ°Ð· (Ð¾ÑÐ¼ÐµÑÐºÐ° Ð² ÐÐ)."""
+    """Публикует инструкцию подключения в канал один раз (отметка в БД)."""
     if os.getenv("GUIDE_AUTO", "1") != "1":
         log.info("guide auto-publish disabled")
         return
@@ -2925,18 +2926,18 @@ async def publish_guide_once(bot: Bot):
     except Exception as e:
         log.warning("guide publish failed: %s", e)
 
-# ---------------- ÐÐ¾Ð½ÑÐµÐ½Ñ-Ð¼Ð°ÑÐ¸Ð½Ð° ----------------
-PROMO_TICK = int(os.getenv("PROMO_TICK", "300"))          # ÐºÐ°Ðº ÑÐ°ÑÑÐ¾ Ð¿ÑÐ¾Ð²ÐµÑÑÑÑ Ð¾ÑÐµÑÐµÐ´Ñ, ÑÐµÐº
-STATUS_TICK = int(os.getenv("STATUS_TICK", "86400"))       # Ð¸Ð½ÑÐµÑÐ²Ð°Ð» ÑÑÐ°ÑÑÑ-Ð¿Ð¾ÑÑÐ°, ÑÐµÐº
-# Ð¡Ð²Ð¾Ð¸ ÐºÐ°Ð½Ð°Ð»Ñ Ð¿Ð¾ÐºÐ° Ð±ÐµÐ· Ð¿Ð¾Ð´Ð¿Ð¸ÑÑÐ¸ÐºÐ¾Ð²: Ð°Ð²ÑÐ¾Ð¿Ð¾ÑÑÐ¸Ð½Ð³ Ð² Ð½Ð¸Ñ Ð¿Ð¾ ÑÐ¼Ð¾Ð»ÑÐ°Ð½Ð¸Ñ Ð²ÑÐºÐ»ÑÑÐµÐ½.
-# ÐÑÐ½Ð¾Ð²Ð½Ð¾Ð¹ ÐºÐ°Ð½Ð°Ð» Ð¿ÑÐ¸Ð²Ð»ÐµÑÐµÐ½Ð¸Ñ â Ð²Ð½ÐµÑÐ½Ð¸Ðµ Ð¿Ð»Ð¾ÑÐ°Ð´ÐºÐ¸ (ÑÐ¼. external.py).
+# ---------------- Контент-машина ----------------
+PROMO_TICK = int(os.getenv("PROMO_TICK", "300"))          # как часто проверять очередь, сек
+STATUS_TICK = int(os.getenv("STATUS_TICK", "86400"))       # интервал статус-поста, сек
+# Свои каналы пока без подписчиков: автопостинг в них по умолчанию выключен.
+# Основной канал привлечения — внешние площадки (см. external.py).
 OWN_CHANNEL_POSTS = os.getenv("OWN_CHANNEL_POSTS", "0") == "1"
 CONTENT_SEED = os.getenv("CONTENT_SEED", "0") == "1"
 STATUS_LAST = {"ts": 0}
 
 
 def status_post_text():
-    """Ð¡Ð¾Ð±Ð¸ÑÐ°ÐµÑ ÑÑÐ°ÑÑÑ-Ð¿Ð¾ÑÑ Ð¸Ð· Ð¶Ð¸Ð²ÑÑ Ð´Ð°Ð½Ð½ÑÑ Ð¼Ð°ÑÑÑÑÑÐ¾Ð²."""
+    """Собирает статус-пост из живых данных маршрутов."""
     rows = list((ROUTE_HEALTH.get("rows") or {}).values())
     if not rows:
         return ""
@@ -2948,7 +2949,7 @@ def status_post_text():
     parts = []
     for t in ("reality", "xhttp", "mtproto"):
         if by_type.get(t):
-            parts.append("%s â %d" % (t.upper() if t != "mtproto" else "MTProto", by_type[t]))
+            parts.append("%s — %d" % (t.upper() if t != "mtproto" else "MTProto", by_type[t]))
     lat = []
     for x in rows:
         ms = x.get("ms") or x.get("latency")
@@ -2956,18 +2957,18 @@ def status_post_text():
             lat.append(ms)
     lat_line = ""
     if lat:
-        lat_line = "\nÐÐ°Ð´ÐµÑÐ¶ÐºÐ° Ð´Ð¾ Ð±Ð»Ð¸Ð¶Ð°Ð¹ÑÐµÐ¹ Ð½Ð¾Ð´Ñ: %d Ð¼Ñ" % min(lat)
+        lat_line = "\nЗадержка до ближайшей ноды: %d мс" % min(lat)
     stamp = time.strftime("%d.%m, %H:%M", time.localtime())
-    return ("<b>ð¡ Ð¡ÑÐ°ÑÑÑ Ð½Ð° %s ÐÐ¡Ð</b>\n"
-            "ÐÐ°ÑÑÑÑÑÐ¾Ð² Ð² ÑÐ°Ð±Ð¾ÑÐµ: %d Ð¸Ð· %d\n"
+    return ("<b>🛡 Статус на %s МСК</b>\n"
+            "Маршрутов в работе: %d из %d\n"
             "%s%s\n"
-            "ÐÐ»Ð¸ÐµÐ½Ñ v%s Â· Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¾Ð±Ð½Ð¾Ð²Ð»ÑÐµÑÑÑ Ð°Ð²ÑÐ¾Ð¼Ð°ÑÐ¸ÑÐµÑÐºÐ¸\n\n"
-            "ÐÐ°Ð½Ð°Ð»: @zashishchenny_dostup_official") % (
+            "Клиент v%s · подписка обновляется автоматически\n\n"
+            "Канал: @zashishchenny_dostup_official") % (
                 stamp, live, len(rows), ", ".join(parts), lat_line, APK_VERSION)
 
 
 async def publish_queued_posts(bot: Bot):
-    """ÐÑÐ±Ð»Ð¸ÐºÑÐµÑ Ð¿Ð¾ÑÑÑ, Ñ ÐºÐ¾ÑÐ¾ÑÑÑ Ð½Ð°ÑÑÑÐ¿Ð¸Ð»Ð¾ Ð²ÑÐµÐ¼Ñ. ÐÑÐ¾Ð²ÐµÑÐºÐ° ÑÑÐ¾Ð¿-Ð»Ð¸ÑÑÐ° Ð¾Ð±ÑÐ·Ð°ÑÐµÐ»ÑÐ½Ð°."""
+    """Публикует посты, у которых наступило время. Проверка стоп-листа обязательна."""
     now = int(time.time())
     with db() as c:
         rows = c.execute("SELECT id, channel, text FROM posts WHERE status='queued' AND publish_at<=? "
@@ -2992,7 +2993,7 @@ async def publish_queued_posts(bot: Bot):
 
 
 async def publish_status_post(bot: Bot):
-    """ÐÐ¶ÐµÐ´Ð½ÐµÐ²Ð½ÑÐ¹ ÑÑÐ°ÑÑÑ-Ð¿Ð¾ÑÑ Ð² Ð¸Ð½Ð¶ÐµÐ½ÐµÑÐ½ÑÐ¹ ÐºÐ°Ð½Ð°Ð»."""
+    """Ежедневный статус-пост в инженерный канал."""
     if os.getenv("STATUS_POST", "0") != "1" or not OWN_CHANNEL_POSTS:
         return
     now = int(time.time())
@@ -3017,7 +3018,7 @@ async def publish_status_post(bot: Bot):
 
 
 async def promo_loop(bot: Bot):
-    """ÐÐ´Ð¸Ð½ÑÐ¹ ÑÐ¸ÐºÐ» ÐºÐ¾Ð½ÑÐµÐ½Ñ-Ð¼Ð°ÑÐ¸Ð½Ñ: Ð¾ÑÐµÑÐµÐ´Ñ Ð¿Ð¾ÑÑÐ¾Ð² + ÐµÐ¶ÐµÐ´Ð½ÐµÐ²Ð½ÑÐ¹ ÑÑÐ°ÑÑÑ."""
+    """Единый цикл контент-машины: очередь постов + ежедневный статус."""
     if CONTENT_SEED:
         try:
             with db() as c:
@@ -3036,26 +3037,26 @@ async def promo_loop(bot: Bot):
 
 
 async def setup_webapp(bot: Bot):
-    """Ð ÐµÐ³Ð¸ÑÑÑÐ¸ÑÑÐµÐ¼ Mini App: ÐºÐ½Ð¾Ð¿ÐºÐ° Ð¼ÐµÐ½Ñ Ð¸ ÐºÐ¾Ð¼Ð°Ð½Ð´Ð° /app Ð¾ÑÐºÑÑÐ²Ð°ÑÑ ÑÐ°ÑÐ¸ÑÑ."""
+    """Регистрируем Mini App: кнопка меню и команда /app открывают тарифы."""
     url = f"https://{SUB_HOST}/app"
     try:
-        await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Ð¢Ð°ÑÐ¸ÑÑ", web_app=WebAppInfo(url=url)))
+        await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(text="Тарифы", web_app=WebAppInfo(url=url)))
         log.info("menu button set: %s", url)
     except Exception as e:
         log.warning("menu button failed: %s", e)
     cmds = [
-        BotCommand(command="start", description="ÐÐ¾Ð¿ÑÐ¾Ð±Ð¾Ð²Ð°ÑÑ"),
-        BotCommand(command="app", description="Ð¢Ð°ÑÐ¸ÑÑ Ð¸ Ð¾Ð¿Ð»Ð°ÑÐ°"),
-        BotCommand(command="my", description="ÐÐ¾Ñ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ°"),
-        BotCommand(command="device", description="Ð¡ÐºÐ°ÑÐ°ÑÑ Ð¸ Ð¿ÑÐ¸Ð²ÑÐ·Ð°ÑÑ Android-ÐºÐ»Ð¸ÐµÐ½Ñ"),
-        BotCommand(command="speed", description="ÐÐ°Ð¼ÐµÑÐ¸ÑÑ ÑÐºÐ¾ÑÐ¾ÑÑÑ"),
-        BotCommand(command="node", description="ÐÑÐ±ÑÐ°ÑÑ ÑÐµÑÐ²ÐµÑ"),
-        BotCommand(command="status", description="Ð¡ÑÐ°ÑÑÑ ÑÐµÑÐ²ÐµÑÐ¾Ð²"),
-        BotCommand(command="post", description="ÐÐ¿ÑÐ±Ð»Ð¸ÐºÐ¾Ð²Ð°ÑÑ Ð² ÐºÐ°Ð½Ð°Ð»"),
-        BotCommand(command="ref", description="ÐÑÐ¸Ð³Ð»Ð°ÑÐ¸ÑÑ Ð´ÑÑÐ³Ð°"),
-        BotCommand(command="mira", description="ÐÐ¾Ð½ÑÑ ÑÐµÑÐµÐ· Mira"),
-        BotCommand(command="faq", description="ÐÐ¾Ð¿ÑÐ¾ÑÑ"),
-        BotCommand(command="support", description="ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°"),
+        BotCommand(command="start", description="Попробовать"),
+        BotCommand(command="app", description="Тарифы и оплата"),
+        BotCommand(command="my", description="Моя подписка"),
+        BotCommand(command="device", description="Скачать и привязать Android-клиент"),
+        BotCommand(command="speed", description="Замерить скорость"),
+        BotCommand(command="node", description="Выбрать сервер"),
+        BotCommand(command="status", description="Статус серверов"),
+        BotCommand(command="post", description="Опубликовать в канал"),
+        BotCommand(command="ref", description="Пригласить друга"),
+        BotCommand(command="mira", description="Бонус через Mira"),
+        BotCommand(command="faq", description="Вопросы"),
+        BotCommand(command="support", description="Поддержка"),
     ]
     try:
         await bot.set_my_commands(cmds)
@@ -3064,10 +3065,10 @@ async def setup_webapp(bot: Bot):
         log.warning("set commands failed: %s", e)
 
 
-NOTIFIED = set()  # uid -> Ð¾ÑÐ¼ÐµÑÐºÐ° Ð¾ Ð¿Ð¾ÑÐ»ÐµÐ´Ð½ÐµÐ¹ Ð¾ÑÐ¿ÑÐ°Ð²ÐºÐµ Ð½Ð°Ð¿Ð¾Ð¼Ð¸Ð½Ð°Ð½Ð¸Ñ
+NOTIFIED = set()  # uid -> отметка о последней отправке напоминания
 
 async def notify_expiring(bot: Bot):
-    """ÐÐ°Ð¿Ð¾Ð¼Ð¸Ð½Ð°Ð½Ð¸Ðµ Ð¾Ð± Ð¾ÐºÐ¾Ð½ÑÐ°Ð½Ð¸Ð¸ Ð¾Ð¿Ð»Ð°ÑÐµÐ½Ð½Ð¾Ð³Ð¾ Ð´Ð¾ÑÑÑÐ¿Ð° + Ð¿ÑÐµÐ´Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ Ð¿ÑÐ¾Ð´Ð»Ð¸ÑÑ."""
+    """Напоминание об окончании оплаченного доступа + предложение продлить."""
     now = int(time.time())
     horizon = now + 3 * 86400
     rows = db().execute(
@@ -3088,14 +3089,14 @@ async def notify_expiring(bot: Bot):
                 continue
             rows_kb = []
             for k, (stars, days, name) in PLANS.items():
-                rows_kb.append([InlineKeyboardButton(text=f"{name} â {stars} â­",
+                rows_kb.append([InlineKeyboardButton(text=f"{name} — {stars} ⭐",
                                                      callback_data=f"pay:{k}")])
-            rows_kb.append([InlineKeyboardButton(text="ð¢ ÐÐ°Ð½Ð°Ð»", url=CHANNEL_URL)])
+            rows_kb.append([InlineKeyboardButton(text="📢 Канал", url=CHANNEL_URL)])
             await bot.send_message(uid, (
-                "<b>ÐÐ¾ÑÑÑÐ¿ Ð·Ð°ÐºÐ°Ð½ÑÐ¸Ð²Ð°ÐµÑÑÑ</b>\n"
-                f"ÐÑÑÐ°Ð»Ð¾ÑÑ {left} Ð´Ð½. (Ð´Ð¾ {time.strftime('%d.%m.%Y', time.localtime(r['sub_until']))}).\n\n"
-                "ÐÑÐ¾Ð´Ð»Ð¸ÑÐµ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÑ â Ð´Ð¾ÑÑÑÐ¿ Ð¸ Ð²ÑÐµ Ð¼Ð°ÑÑÑÑÑÑ Ð¾ÑÑÐ°Ð½ÑÑÑÑ Ð² ÑÐ¸Ð»Ðµ, "
-                "Ð½Ð¾Ð²ÑÐ¹ Ð¿ÐµÑÐ¸Ð¾Ð´ Ð½Ð°ÑÐ½ÑÑÑÑ ÑÑÐ°Ð·Ñ Ð¿Ð¾ÑÐ»Ðµ Ð¾Ð¿Ð»Ð°ÑÑ."),
+                "<b>Доступ заканчивается</b>\n"
+                f"Осталось {left} дн. (до {time.strftime('%d.%m.%Y', time.localtime(r['sub_until']))}).\n\n"
+                "Продлите подписку — доступ и все маршруты останутся в силе, "
+                "новый период начнётся сразу после оплаты."),
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=rows_kb))
             sent += 1
@@ -3109,9 +3110,9 @@ TRIAL_NOTIFIED = set()
 
 
 async def notify_trial_expiring(bot: Bot):
-    """ÐÐ°Ð¿Ð¾Ð¼Ð¸Ð½Ð°Ð½Ð¸Ðµ Ð·Ð° 2 ÑÐ°ÑÐ° Ð´Ð¾ ÐºÐ¾Ð½ÑÐ° Ð¿ÑÐ¾Ð±Ð½Ð¾Ð³Ð¾ Ð¿ÐµÑÐ¸Ð¾Ð´Ð° + Ð¿ÑÐµÐ´Ð»Ð¾Ð¶ÐµÐ½Ð¸Ðµ Ð¿ÑÐ¾Ð´Ð»Ð¸ÑÑ.
-    Ð Ð°Ð½ÑÑÐµ Ð½Ð°Ð¿Ð¾Ð¼Ð¸Ð½Ð°Ð½Ð¸Ðµ Ð±ÑÐ»Ð¾ ÑÐ¾Ð»ÑÐºÐ¾ Ð´Ð»Ñ Ð¾Ð¿Ð»Ð°ÑÐµÐ½Ð½ÑÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐ¾Ðº, Ð¿Ð¾ÑÑÐ¾Ð¼Ñ ÑÑÐ¸Ð°Ð»
-    ÑÐ¸ÑÐ¾ Ð¸ÑÑÐµÐºÐ°Ð» Ð¸ Ð¿Ð¾Ð»ÑÐ·Ð¾Ð²Ð°ÑÐµÐ»Ñ ÑÑÐ¾Ð´Ð¸Ð» Ð±ÐµÐ· Ð¾Ð¿Ð»Ð°ÑÑ."""
+    """Напоминание за 2 часа до конца пробного периода + предложение продлить.
+    Раньше напоминание было только для оплаченных подписок, поэтому триал
+    тихо истекал и пользователь уходил без оплаты."""
     now = int(time.time())
     horizon = now + 2 * 3600
     rows = db().execute(
@@ -3131,14 +3132,14 @@ async def notify_trial_expiring(bot: Bot):
             left = max(1, (r["trial_until"] - now) // 60)
             rows_kb = []
             for k, (stars, days, name) in PLANS.items():
-                rows_kb.append([InlineKeyboardButton(text=f"{name} â {stars} â­",
+                rows_kb.append([InlineKeyboardButton(text=f"{name} — {stars} ⭐",
                                                      callback_data=f"pay:{k}")])
-            rows_kb.append([InlineKeyboardButton(text="ð ÐÑÑ +1 Ð´ÐµÐ½Ñ Ð¿Ð¾ ÑÑÑÐ»ÐºÐµ Ð´ÑÑÐ³Ñ",
+            rows_kb.append([InlineKeyboardButton(text="🎁 Ещё +1 день по ссылке другу",
                                                  url=f"https://t.me/{os.getenv('BOT_USERNAME','vpn_bot')}?start=ref_{uid}")])
             await bot.send_message(uid, (
-                "<b>ÐÑÐ¾Ð±Ð½ÑÐ¹ Ð¿ÐµÑÐ¸Ð¾Ð´ Ð·Ð°ÐºÐ°Ð½ÑÐ¸Ð²Ð°ÐµÑÑÑ</b>\n"
-                f"ÐÑÑÐ°Ð»Ð¾ÑÑ {left} Ð¼Ð¸Ð½. ÐÐ¾ÑÐ»Ðµ ÑÑÐ¾Ð³Ð¾ Ð¿Ð¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ð¿ÐµÑÐµÑÑÐ°Ð½ÐµÑ ÑÐ°Ð±Ð¾ÑÐ°ÑÑ.\n\n"
-                "ÐÑÐ¾Ð´Ð»Ð¸ÑÐµ Ð´Ð¾ÑÑÑÐ¿ â Ð²ÑÐµ Ð¼Ð°ÑÑÑÑÑÑ Ð¸ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¾ÑÑÐ°Ð½ÑÑÑÑ Ð² ÑÐ¸Ð»Ðµ."),
+                "<b>Пробный период заканчивается</b>\n"
+                f"Осталось {left} мин. После этого подключение перестанет работать.\n\n"
+                "Продлите доступ — все маршруты и подписка останутся в силе."),
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=rows_kb))
             sent += 1
@@ -3149,7 +3150,7 @@ async def notify_trial_expiring(bot: Bot):
 
 
 async def notify_trial_expired(bot: Bot):
-    """Ð¡Ð¾Ð¾Ð±ÑÐµÐ½Ð¸Ðµ Ð¿Ð¾ÑÐ»Ðµ Ð¾ÐºÐ¾Ð½ÑÐ°Ð½Ð¸Ñ ÑÑÐ¸Ð°Ð»Ð°: ÑÑÐ¾ Ð¿ÑÐ¾Ð¸Ð·Ð¾ÑÐ»Ð¾ Ð¸ ÐºÐ°Ðº Ð²ÐµÑÐ½ÑÑÑÑÑ."""
+    """Сообщение после окончания триала: что произошло и как вернуться."""
     now = int(time.time())
     rows = db().execute(
         "SELECT uid, uuid, trial_until FROM users WHERE uid > 0 AND trial_until > ? AND trial_until <= ? "
@@ -3163,14 +3164,14 @@ async def notify_trial_expired(bot: Bot):
             u = get_user(r["uid"])
             if state_of(u)[0] != "none":
                 continue
-            rows_kb = [[InlineKeyboardButton(text=f"{name} â {stars} â­", callback_data=f"pay:{k}")]
+            rows_kb = [[InlineKeyboardButton(text=f"{name} — {stars} ⭐", callback_data=f"pay:{k}")]
                        for k, (stars, days, name) in PLANS.items()]
-            rows_kb.append([InlineKeyboardButton(text="ð ÐÐ¾Ð´Ð´ÐµÑÐ¶ÐºÐ°", callback_data="support")])
+            rows_kb.append([InlineKeyboardButton(text="🛟 Поддержка", callback_data="support")])
             await bot.send_message(r["uid"], (
-                "<b>ÐÑÐ¾Ð±Ð½ÑÐ¹ Ð¿ÐµÑÐ¸Ð¾Ð´ Ð·Ð°Ð²ÐµÑÑÑÐ½</b>\n\n"
-                "ÐÐ¾Ð´ÐºÐ»ÑÑÐµÐ½Ð¸Ðµ Ð¾ÑÐºÐ»ÑÑÐµÐ½Ð¾ â ÑÑÐ¾ Ð½Ðµ Ð¿Ð¾Ð»Ð¾Ð¼ÐºÐ°. ÐÑÐ¾Ð´Ð»Ð¸ÑÐµ Ð´Ð¾ÑÑÑÐ¿, Ð¸ Ð²ÑÑ "
-                "Ð·Ð°ÑÐ°Ð±Ð¾ÑÐ°ÐµÑ Ð±ÐµÐ· Ð¿ÐµÑÐµÑÑÑÐ°Ð½Ð¾Ð²ÐºÐ¸: Ð¿Ð¾Ð´Ð¿Ð¸ÑÐºÐ° Ð¸ Ð¼Ð°ÑÑÑÑÑÑ ÑÐµ Ð¶Ðµ ÑÐ°Ð¼ÑÐµ.\n\n"
-                "ÐÑÐ»Ð¸ ÑÑÐ¾-ÑÐ¾ Ð½Ðµ ÑÑÐ°Ð±Ð¾ÑÐ°ÐµÑ â Ð½Ð°Ð¿Ð¸ÑÐ¸ÑÐµ Ð² Ð¿Ð¾Ð´Ð´ÐµÑÐ¶ÐºÑ, ÑÐ°Ð·Ð±ÐµÑÑÐ¼ÑÑ."),
+                "<b>Пробный период завершён</b>\n\n"
+                "Подключение отключено — это не поломка. Продлите доступ, и всё "
+                "заработает без переустановки: подписка и маршруты те же самые.\n\n"
+                "Если что-то не сработает — напишите в поддержку, разберёмся."),
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=rows_kb))
         except Exception as e:
@@ -3178,7 +3179,7 @@ async def notify_trial_expired(bot: Bot):
 
 
 async def notify_loop(bot: Bot):
-    """Ð Ð°Ð· Ð² 6 ÑÐ°ÑÐ¾Ð² Ð¿ÑÐ¾Ð²ÐµÑÑÐµÐ¼ Ð¾ÐºÐ¾Ð½ÑÐ°Ð½Ð¸Ðµ Ð´Ð¾ÑÑÑÐ¿Ð°."""
+    """Раз в 6 часов проверяем окончание доступа."""
     while True:
         try:
             await notify_expiring(bot)
@@ -3190,7 +3191,7 @@ async def notify_loop(bot: Bot):
 
 
 async def daily_report(bot: Bot):
-    """ÐÐ¶ÐµÐ´Ð½ÐµÐ²Ð½ÑÐ¹ Ð¾ÑÑÑÑ Ð°Ð´Ð¼Ð¸Ð½Ñ: Ð°Ð½Ð°Ð»Ð¸ÑÐ¸ÐºÐ° ÑÐµÑÐ²Ð¸ÑÐ°."""
+    """Ежедневный отчёт админу: аналитика сервиса."""
     while True:
         try:
             c = db()
@@ -3206,13 +3207,13 @@ async def daily_report(bot: Bot):
             total_u = c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
             live = sum(1 for r in (ROUTE_HEALTH.get("rows") or {}).values() if r.get("ok"))
             await bot.send_message(ADMIN_ID, (
-                "<b>Ð¡Ð²Ð¾Ð´ÐºÐ° Ð·Ð° ÑÑÑÐºÐ¸</b>\n"
-                f"ÐÐ¿Ð»Ð°Ñ: {paid['n']} Ð½Ð° {paid['s']} â­\n"
-                f"ÐÐ¾Ð·Ð²ÑÐ°ÑÐ¾Ð²: {ref['n']} Ð½Ð° {ref['s']} â­\n"
-                f"ÐÐºÑÐ¸Ð²Ð½ÑÑ Ð¿Ð¾Ð´Ð¿Ð¸ÑÐ¾Ðº: {active}\n"
-                f"Ð¢ÑÐ¸Ð°Ð»Ð¾Ð² Ð²ÑÐ´Ð°Ð½Ð¾: {trials} (Ð²ÑÐµÐ³Ð¾ ÑÐ·ÐµÑÐ¾Ð²: {total_u})\n"
-                f"ÐÐ¸Ð²ÑÑ Ð¼Ð°ÑÑÑÑÑÐ¾Ð²: {live}/{len(_load_nodes())}\n"
-                f"ÐÐ½Ð°Ð»Ð¸ÑÐ¸ÐºÐ°: https://{SUB_HOST}/api/analytics"),
+                "<b>Сводка за сутки</b>\n"
+                f"Оплат: {paid['n']} на {paid['s']} ⭐\n"
+                f"Возвратов: {ref['n']} на {ref['s']} ⭐\n"
+                f"Активных подписок: {active}\n"
+                f"Триалов выдано: {trials} (всего юзеров: {total_u})\n"
+                f"Живых маршрутов: {live}/{len(_load_nodes())}\n"
+                f"Аналитика: https://{SUB_HOST}/api/analytics"),
                 parse_mode=ParseMode.HTML)
         except Exception as e:
             log.warning("daily report error: %s", e)
@@ -3228,7 +3229,7 @@ async def main():
     await site.start()
     log.info("http started, nodes=%s", len(_load_nodes()))
     if not BOT_TOKEN:
-        log.warning("BOT_TOKEN empty â http only")
+        log.warning("BOT_TOKEN empty — http only")
         while True:
             await asyncio.sleep(3600)
     dp = Dispatcher()
