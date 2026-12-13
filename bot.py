@@ -35,13 +35,13 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.16"
-APK_VERSION_CODE = 16
-# Клиент теперь собирается и публикуется в zdostup-app-next.
-APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app-next/releases/download/"
+APK_VERSION = "1.0.17"
+APK_VERSION_CODE = 17
+# Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
+APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Появились автопереподключение при обрыве связи (клиент сам переключается "
-             "на резервный сервер) и ручной выбор сервера: тап по карточке «Текущий маршрут».")
+APK_NOTES = ("Обновление по кнопке в профиле, ручной выбор сервера (тап по карточке маршрута), "
+             "автопереключение на резервный маршрут при обрыве. Обход VPN для приложений сохранён.")
 
 
 def app_link(device_tok: str = "") -> str:
