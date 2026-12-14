@@ -40,8 +40,8 @@ APK_VERSION_CODE = 19
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Стабильное соединение: исправлены обрывы каждые 15–20 секунд и лишняя смена серверов. "
-             "Обновление по кнопке, ручной выбор сервера, обход VPN для приложений.")
+APK_NOTES = ("Устранён сбой при подключении. Проверка связи идёт напрямую к серверу, "
+             "лишних переключений больше нет. Причина сбоя — в Диагностике.")
 
 
 def app_link(device_tok: str = "") -> str:
