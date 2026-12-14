@@ -35,13 +35,13 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.17"
-APK_VERSION_CODE = 17
+APK_VERSION = "1.0.18"
+APK_VERSION_CODE = 18
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Обновление по кнопке в профиле, ручной выбор сервера (тап по карточке маршрута), "
-             "автопереключение на резервный маршрут при обрыве. Обход VPN для приложений сохранён.")
+APK_NOTES = ("Стабильное соединение: исправлены обрывы каждые 15–20 секунд и лишняя смена серверов. "
+             "Обновление по кнопке, ручной выбор сервера, обход VPN для приложений.")
 
 
 def app_link(device_tok: str = "") -> str:
@@ -2036,9 +2036,12 @@ async def grant_api(request):
     if not admin_ok(request):
         return web.json_response({"error": "forbidden"}, status=403)
     uid = int(request.query.get("uid", "0") or 0)
+    dev = request.query.get("device", "").strip()
+    if dev and not uid:
+        uid = uid_by_device(dev) or 0
     days = float(request.query.get("days", "1") or 1)
-    if uid <= 0:
-        return web.json_response({"error": "uid required"}, status=400)
+    if uid == 0:
+        return web.json_response({"error": "uid or device required"}, status=400)
     note = request.query.get("note", "")[:120]
     get_user(uid)
     prov = await provision(uid)
@@ -2628,7 +2631,17 @@ async def nodediag_api(request):
 
 
 def app_version_api(request):
-    """Текущая версия Android-клиента: клиент спрашивает обновление по этому адресу."""
+    """Текущая версия Android-клиента: клиент спрашивает обновление по этому адресу.
+
+    Старое приложение «Next» (com.zdostup.app.next) — другой пакет и другая подпись:
+    поверх него наш APK не встаёт, а ставится рядом. Чтобы не было вечного круга
+    «скачал — не обновилось», Next получает свою же версию (обновления нет).
+    """
+    pkg = request.query.get("pkg", "")
+    if pkg.endswith(".next"):
+        return web.json_response({"ok": True, "version_code": 16, "version_name": "1.0.16",
+                                  "url": APK_URL, "notes": "Установите основное приложение «Защищённый доступ» по ссылке в боте.",
+                                  "mandatory": False})
     return web.json_response({
         "ok": True,
         "version_code": APK_VERSION_CODE,
