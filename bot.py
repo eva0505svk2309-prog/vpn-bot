@@ -2433,7 +2433,10 @@ async def client_bootstrap_api(request):
     uid = -(int(hashlib.sha256(("zd-bootstrap:" + install).encode()).hexdigest()[:14], 16) or 1)
     u = get_user(uid)
     if state_of(u)[0] == "none":
-        set_user(uid, trial_until=now + 7200, trial_used=1)
+        # Раньше тут стояло 7200 секунд (2 часа): сессия умирала, доступ пропадал,
+        # и клиент не умел получить новый ключ. Теперь первичная сессия живёт
+        # столько же, сколько обычный пробный период (TRIAL_HOURS).
+        set_user(uid, trial_until=now + TRIAL_HOURS * 3600, trial_used=1)
         u = get_user(uid)
     # Клиент обязан быть провижен на нодах: иначе Reality отклонит UUID и трафика не будет,
     # хотя значок VPN на телефоне уже горит.
@@ -2546,7 +2549,24 @@ async def client_config_api(request):
         return web.json_response({"ok": False, "error": "no device token"}, status=400)
     uid = uid_by_device(token)
     if not uid:
-        return web.json_response({"ok": False, "error": "unknown device"}, status=404)
+        # Ключ устройства мог быть удалён очисткой или переустановкой приложения.
+        # Вместо ошибки выдаём новый ключ и продлеваем сессию: клиент продолжит
+        # работу без ручной переустановки и переподключения.
+        if re.fullmatch(r"[a-f0-9]{32,64}", token):
+            now2 = int(time.time())
+            ip = request.headers.get("X-Forwarded-For", request.remote or "").split(",")[0].strip()
+            refresh_key = ip + ":device:" + token[:16]
+            hits = [t for t in BOOTSTRAP_WINDOW.get(refresh_key, []) if now2 - t < 3600]
+            if len(hits) < 8:
+                hits.append(now2); BOOTSTRAP_WINDOW[refresh_key] = hits
+                uid = -(int(hashlib.sha256(("zd-bootstrap:" + token).encode()).hexdigest()[:14], 16) or 1)
+                set_user(uid, trial_until=now2 + TRIAL_HOURS * 3600, trial_used=1)
+                with db() as c:
+                    c.execute("INSERT OR REPLACE INTO devices(token, uid, created) VALUES(?,?,?)",
+                              (token, uid, int(time.time())))
+                log.info("device token reissued uid=%s", uid)
+        else:
+            return web.json_response({"ok": False, "error": "unknown device"}, status=404)
     u = get_user(uid)
     st, until = state_of(u)
     if st == "none":
@@ -2737,11 +2757,24 @@ async def cleanup_once():
             CLEANUP_STATE["removed"] += 1
             log.info("cleanup uid=%s uuid=%s", r["uid"], r["uuid"])
     # Тестовые записи (uid <= 0) — от них шли уведомления с "chat not found".
+    #
+    # ВАЖНО: раньше здесь стояло безусловное "DELETE FROM users WHERE uid <= 0".
+    # Так удалялись ВСЕ временные сессии, созданные через /api/client-bootstrap
+    # (у них отрицательный uid): клиент терял свой device-токен, сервер на
+    # следующий запрос отвечал "unknown device", и доступ пропадал. Именно
+    # поэтому доступ слетал примерно раз в час и приходилось переподключаться
+    # вручную. Теперь удаляются только тестовые записи, у которых истёк и
+    # триал, и подписка; живые сессии остаются.
     try:
         with db() as c:
-            n = c.execute("DELETE FROM users WHERE uid <= 0").rowcount
+            n = c.execute(
+                "DELETE FROM users WHERE uid <= 0 AND provisioned=0 "
+                "AND (sub_until<=0 OR sub_until<?) AND (trial_until<=0 OR trial_until<?)",
+                (now, now)).rowcount
             if n:
                 log.info("test users purged: %s", n)
+            # Устройства, чей uid уже не существует, тоже чистим.
+            c.execute("DELETE FROM devices WHERE uid NOT IN (SELECT uid FROM users)")
     except Exception as e:
         log.warning("test user purge failed: %s", e)
     return len(rows)
