@@ -35,8 +35,8 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.20"
-APK_VERSION_CODE = 20
+APK_VERSION = "1.0.21"
+APK_VERSION_CODE = 21
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
