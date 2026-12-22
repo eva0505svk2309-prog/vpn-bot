@@ -2710,7 +2710,12 @@ async def _serve_apk(request, url, filename):
             start = max(0, size - int(e_))
         if start >= size:
             start = 0
-    length = size - start
+    end_limit = size - 1
+    if m and m.group(2):
+        e_ = int(m.group(2))
+        if e_ < size:
+            end_limit = e_
+    length = end_limit - start + 1
     headers = {
         "Content-Type": "application/vnd.android.package-archive",
         "Content-Disposition": 'attachment; filename="%s"' % filename,
@@ -2719,7 +2724,7 @@ async def _serve_apk(request, url, filename):
         "Content-Length": str(length),
     }
     if start > 0:
-        headers["Content-Range"] = "bytes %d-%d/%d" % (start, size - 1, size)
+        headers["Content-Range"] = "bytes %d-%d/%d" % (start, end_limit, size)
     resp = web.StreamResponse(status=206 if start > 0 else 200, headers=headers)
     await resp.prepare(request)
     try:
@@ -2779,7 +2784,7 @@ def app_version_api(request):
         return web.json_response({"ok": True, "version_code": NEXT_APK_VERSION_CODE,
                                   "version_name": NEXT_APK_VERSION,
                                   "url": "%s://%s%s" % (proto_n, host_n, NEXT_APK_PROXY_PATH),
-                                  "notes": "Обновление Next: свежая версия клиента.",
+                                  "notes": "Обновление Next 1.0.25: загрузка APK продолжается с места обрыва (докачка по Range), есть запасные адреса.",
                                   "mandatory": False})
     proto = request.headers.get("X-Forwarded-Proto", "https")
     host = request.headers.get("X-Forwarded-Host") or request.host or SUB_HOST
