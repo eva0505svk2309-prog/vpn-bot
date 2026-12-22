@@ -10,7 +10,8 @@ import re, hashlib
   STARS_7D=250, STARS_30D=900, STARS_90D=2400, STARS_365D=8000,
   NPD_INN, NPD_TOKEN, NPD_CERT_PATH, NPD_CERT_PASS (для чеков НПД)
 """
-import os, json, time, base64, uuid, sqlite3, logging, asyncio
+import os
+import re, json, time, base64, uuid, sqlite3, logging, asyncio
 from promo import (safe_text, parse_src, seed_posts, CONTENT_PLAN,  # noqa: E402
                    lead_text, LEAD_MAGNETS, LEAD_SRC)
 import external  # noqa: E402
@@ -2670,38 +2671,69 @@ APK_CACHE_DIR = os.getenv("APK_CACHE_DIR", "/tmp/apk-cache")
 
 
 async def _serve_apk(request, url, filename):
-    """Отдаём APK с диск-кэша, при промахе — тянем с GitHub и кладём в кэш."""
+    """Отдаём APK с диск-кэша, при промахе — тянем с GitHub и кладём в кэш.
+
+    Поддерживаем Range: телефон рвёт соединение на середине файла
+    («Software caused connection abort»), и клиент продолжает загрузку
+    с последнего полученного байта, а не начинает заново.
+    """
     os.makedirs(APK_CACHE_DIR, exist_ok=True)
     cache_path = os.path.join(APK_CACHE_DIR, filename)
-    resp = web.StreamResponse(status=200, headers={
-        "Content-Type": "application/vnd.android.package-archive",
-        "Content-Disposition": 'attachment; filename="%s"' % filename,
-        "Cache-Control": "no-store",
-    })
-    await resp.prepare(request)
-    try:
-        if not (os.path.exists(cache_path) and os.path.getsize(cache_path) > 1024 * 1024):
-            logging.info("APK: скачиваем %s в кэш", url)
-            tmp = cache_path + ".part"
+    if not (os.path.exists(cache_path) and os.path.getsize(cache_path) > 1024 * 1024):
+        logging.info("APK: скачиваем %s в кэш", url)
+        tmp = cache_path + ".part"
+        try:
             async with aiohttp_session.ClientSession() as sess:
                 async with sess.get(url, allow_redirects=True,
                                    timeout=aiohttp_session.ClientTimeout(total=600)) as r:
                     if r.status != 200:
-                        await resp.write_eof()
-                        return resp
+                        logging.warning("APK: источник %s ответил %s", url, r.status)
+                        return web.Response(status=502, text="upstream error")
                     with open(tmp, "wb") as f:
                         async for chunk in r.content.iter_chunked(262144):
                             if chunk:
                                 f.write(chunk)
             os.replace(tmp, cache_path)
-        size = os.path.getsize(cache_path)
-        logging.info("APK: отдаём %s (%s байт) из кэша", filename, size)
+        except Exception as e:
+            logging.warning("APK: не удалось получить %s: %s", url, e)
+            return web.Response(status=502, text="upstream error")
+    size = os.path.getsize(cache_path)
+    start = 0
+    rng = request.headers.get("Range") or ""
+    m = re.match(r"bytes=(\d*)-(\d*)", rng.strip()) if rng else None
+    if m:
+        s = m.group(1)
+        e_ = m.group(2)
+        if s:
+            start = int(s)
+        elif e_:
+            start = max(0, size - int(e_))
+        if start >= size:
+            start = 0
+    length = size - start
+    headers = {
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Disposition": 'attachment; filename="%s"' % filename,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-store",
+        "Content-Length": str(length),
+    }
+    if start > 0:
+        headers["Content-Range"] = "bytes %d-%d/%d" % (start, size - 1, size)
+    resp = web.StreamResponse(status=206 if start > 0 else 200, headers=headers)
+    await resp.prepare(request)
+    try:
         with open(cache_path, "rb") as f:
-            while True:
-                chunk = f.read(262144)
+            if start:
+                f.seek(start)
+            sent = 0
+            while sent < length:
+                chunk = f.read(min(262144, length - sent))
                 if not chunk:
                     break
                 await resp.write(chunk)
+                sent += len(chunk)
+        logging.info("APK: отдаём %s (с %s, %s байт) из кэша", filename, start, sent)
     except Exception as e:
         logging.warning("APK proxy err: %s", e)
         try:
