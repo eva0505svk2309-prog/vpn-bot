@@ -36,8 +36,8 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.24"
-APK_VERSION_CODE = 24
+APK_VERSION = "1.0.25"
+APK_VERSION_CODE = 25
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
@@ -2660,8 +2660,8 @@ NEXT_APK_PROXY_PATH = "/api/apk-next"
 
 # Старое приложение «Next» (com.zdostup.app.next) — другой пакет, но тот же ключ
 # подписи, поэтому обновляется поверх себя своим же APK.
-NEXT_APK_VERSION = "1.0.24"
-NEXT_APK_VERSION_CODE = 24
+NEXT_APK_VERSION = "1.0.25"
+NEXT_APK_VERSION_CODE = 25
 NEXT_APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app-next/releases/download/"
                 f"v{NEXT_APK_VERSION}/zashishchenny-dostup-{NEXT_APK_VERSION}.apk")
 
