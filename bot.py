@@ -2655,45 +2655,82 @@ async def nodediag_api(request):
 
 
 APK_PROXY_PATH = "/api/apk"
+NEXT_APK_PROXY_PATH = "/api/apk-next"
+
+# Старое приложение «Next» (com.zdostup.app.next) — другой пакет, но тот же ключ
+# подписи, поэтому обновляется поверх себя своим же APK.
+NEXT_APK_VERSION = "1.0.24"
+NEXT_APK_VERSION_CODE = 24
+NEXT_APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app-next/releases/download/"
+                f"v{NEXT_APK_VERSION}/zashishchenny-dostup-{NEXT_APK_VERSION}.apk")
+
+# Кэш раздаваемых APK на диске: файл 150 МБ, качать его с GitHub на каждый запрос
+# дорого. Кэшируем по имени, отдаём с диска.
+APK_CACHE_DIR = os.getenv("APK_CACHE_DIR", "/tmp/apk-cache")
+
+
+async def _serve_apk(request, url, filename):
+    """Отдаём APK с диск-кэша, при промахе — тянем с GitHub и кладём в кэш."""
+    os.makedirs(APK_CACHE_DIR, exist_ok=True)
+    cache_path = os.path.join(APK_CACHE_DIR, filename)
+    resp = web.StreamResponse(status=200, headers={
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Disposition": 'attachment; filename="%s"' % filename,
+        "Cache-Control": "no-store",
+    })
+    await resp.prepare(request)
+    try:
+        if not (os.path.exists(cache_path) and os.path.getsize(cache_path) > 1024 * 1024):
+            logging.info("APK: скачиваем %s в кэш", url)
+            tmp = cache_path + ".part"
+            async with aiohttp_session.ClientSession() as sess:
+                async with sess.get(url, allow_redirects=True,
+                                   timeout=aiohttp_session.ClientTimeout(total=600)) as r:
+                    if r.status != 200:
+                        await resp.write_eof()
+                        return resp
+                    with open(tmp, "wb") as f:
+                        async for chunk in r.content.iter_chunked(262144):
+                            if chunk:
+                                f.write(chunk)
+            os.replace(tmp, cache_path)
+        size = os.path.getsize(cache_path)
+        logging.info("APK: отдаём %s (%s байт) из кэша", filename, size)
+        with open(cache_path, "rb") as f:
+            while True:
+                chunk = f.read(262144)
+                if not chunk:
+                    break
+                await resp.write(chunk)
+    except Exception as e:
+        logging.warning("APK proxy err: %s", e)
+        try:
+            await resp.write_eof()
+        except Exception:
+            pass
+        return resp
+    await resp.write_eof()
+    return resp
 
 
 async def apk_proxy(request):
-    """Раздача APK через наш сервер.
+    """Раздача APK основного приложения через наш сервер.
 
     Клиент раньше качал файл напрямую с GitHub. Если включён VPN этого же проекта,
     соединение с github.com уходило в сам VPN и загрузка падала с «не удалось скачать».
     Теперь файл тянет сервер (он ходит в GitHub без клиентского туннеля), а клиент
     забирает APK с нашего домена — конфликта с VPN больше нет.
     """
-    resp = web.StreamResponse(status=200, headers={
-        "Content-Type": "application/vnd.android.package-archive",
-        "Content-Disposition": 'attachment; filename="zashishchenny-dostup-%s.apk"' % APK_VERSION,
-        "Cache-Control": "no-store",
-    })
-    await resp.prepare(request)
-    sent = 0
-    try:
-        async with aiohttp_session.ClientSession() as sess:
-            async with sess.get(APK_URL, allow_redirects=True,
-                               timeout=aiohttp_session.ClientTimeout(total=300)) as r:
-                if r.status != 200:
-                    await resp.write_eof()
-                    return resp
-                async for chunk in r.content.iter_chunked(65536):
-                    if not chunk:
-                        continue
-                    await resp.write(chunk)
-                    sent += len(chunk)
-    except Exception as e:
-        logging.warning("APK proxy err: %s (sent %s)", e, sent)
-        try:
-            await resp.write_eof()
-        except Exception:
-            pass
-        return resp
-    logging.info("APK proxy: отдано %s байт", sent)
-    await resp.write_eof()
-    return resp
+    return await _serve_apk(request, APK_URL, "zashishchenny-dostup-%s.apk" % APK_VERSION)
+
+
+async def apk_proxy_next(request):
+    """Раздача APK старого приложения «Next» (com.zdostup.app.next).
+
+    Тот же ключ подписи, поэтому Next обновляется поверх себя: кнопка «Обновить»
+    в Next работает как обычная.
+    """
+    return await _serve_apk(request, NEXT_APK_URL, "zashishchenny-dostup-next-%s.apk" % NEXT_APK_VERSION)
 
 
 def app_version_api(request):
@@ -2705,8 +2742,12 @@ def app_version_api(request):
     """
     pkg = request.query.get("pkg", "")
     if pkg.endswith(".next"):
-        return web.json_response({"ok": True, "version_code": 16, "version_name": "1.0.16",
-                                  "url": APK_URL, "notes": "Установите основное приложение «Защищённый доступ» по ссылке в боте.",
+        proto_n = request.headers.get("X-Forwarded-Proto", "https")
+        host_n = request.headers.get("X-Forwarded-Host") or request.host or SUB_HOST
+        return web.json_response({"ok": True, "version_code": NEXT_APK_VERSION_CODE,
+                                  "version_name": NEXT_APK_VERSION,
+                                  "url": "%s://%s%s" % (proto_n, host_n, NEXT_APK_PROXY_PATH),
+                                  "notes": "Обновление Next: свежая версия клиента.",
                                   "mandatory": False})
     proto = request.headers.get("X-Forwarded-Proto", "https")
     host = request.headers.get("X-Forwarded-Host") or request.host or SUB_HOST
@@ -2733,6 +2774,7 @@ def build_app():
     app.router.add_get("/api/nodediag", nodediag_api)
     app.router.add_get("/api/app-version", app_version_api)
     app.router.add_get(APK_PROXY_PATH, apk_proxy)
+    app.router.add_get(NEXT_APK_PROXY_PATH, apk_proxy_next)
     app.router.add_get("/open-app", open_app_page)
     app.router.add_get("/download", download_apk)
     app.router.add_get("/terms", terms_page)
