@@ -2726,9 +2726,11 @@ async def _serve_apk(request, url, filename):
         "Cache-Control": "no-store",
         "Content-Length": str(length),
     }
-    if start > 0:
+    if m:
         headers["Content-Range"] = "bytes %d-%d/%d" % (start, end_limit, size)
-    resp = web.StreamResponse(status=206 if start > 0 else 200, headers=headers)
+    # Любой Range-запрос (даже bytes=0-) должен давать 206 + Content-Range,
+    # иначе клиент не может продолжить докачку с места обрыва.
+    resp = web.StreamResponse(status=206 if m else 200, headers=headers)
     await resp.prepare(request)
     try:
         with open(cache_path, "rb") as f:
