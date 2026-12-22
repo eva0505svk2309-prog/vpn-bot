@@ -35,12 +35,12 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.23"
-APK_VERSION_CODE = 23
+APK_VERSION = "1.0.24"
+APK_VERSION_CODE = 24
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Обновление 1.0.23: исправлена ошибка ForegroundServiceDidNotStartInTimeException. "
+APK_NOTES = ("Обновление 1.0.24: исправлена ошибка ForegroundServiceDidNotStartInTimeException. "
              "На Android 12 и новее система убивала сервис VPN, если он не успел поднять "
              "foreground-уведомление за 5 секунд — приложение показывало «Отключено» и ошибку "
              "в диагностике. Теперь уведомление поднимается сразу при старте сервиса, до "
@@ -2654,6 +2654,35 @@ async def nodediag_api(request):
         return web.json_response({"ok": False, "error": str(e)[:300]}, status=500)
 
 
+APK_PROXY_PATH = "/api/apk"
+
+
+async def apk_proxy(request):
+    """Раздача APK через наш сервер.
+
+    Клиент раньше качал файл напрямую с GitHub. Если включён VPN этого же проекта,
+    соединение с github.com уходило в сам VPN и загрузка падала с «не удалось скачать».
+    Теперь файл тянет сервер (он ходит в GitHub без клиентского туннеля), а клиент
+    забирает APK с нашего домена — конфликта с VPN больше нет.
+    """
+    async def _stream():
+        try:
+            async with aiohttp_session.ClientSession() as sess:
+                async with sess.get(APK_URL, allow_redirects=True,
+                                   timeout=aiohttp_session.ClientTimeout(total=300)) as r:
+                    if r.status != 200:
+                        return
+                    async for chunk in r.content.iter_chunked(65536):
+                        yield chunk
+        except Exception as e:
+            logging.warning("APK proxy err: %s", e)
+    return web.StreamResponse(status=200, headers={
+        "Content-Type": "application/vnd.android.package-archive",
+        "Content-Disposition": 'attachment; filename="zashishchenny-dostup-%s.apk"' % APK_VERSION,
+        "Cache-Control": "no-store",
+    })
+
+
 def app_version_api(request):
     """Текущая версия Android-клиента: клиент спрашивает обновление по этому адресу.
 
@@ -2666,11 +2695,13 @@ def app_version_api(request):
         return web.json_response({"ok": True, "version_code": 16, "version_name": "1.0.16",
                                   "url": APK_URL, "notes": "Установите основное приложение «Защищённый доступ» по ссылке в боте.",
                                   "mandatory": False})
+    proto = request.headers.get("X-Forwarded-Proto", "https")
+    host = request.headers.get("X-Forwarded-Host") or request.host or SUB_HOST
     return web.json_response({
         "ok": True,
         "version_code": APK_VERSION_CODE,
         "version_name": APK_VERSION,
-        "url": APK_URL,
+        "url": "%s://%s%s" % (proto, host, APK_PROXY_PATH),
         "notes": APK_NOTES,
         "mandatory": False,
     })
@@ -2688,6 +2719,7 @@ def build_app():
     app.router.add_get("/api/nodes", nodes_api)
     app.router.add_get("/api/nodediag", nodediag_api)
     app.router.add_get("/api/app-version", app_version_api)
+    app.router.add_get(APK_PROXY_PATH, apk_proxy)
     app.router.add_get("/open-app", open_app_page)
     app.router.add_get("/download", download_apk)
     app.router.add_get("/terms", terms_page)
