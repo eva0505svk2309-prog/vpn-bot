@@ -36,20 +36,18 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.25"
-APK_VERSION_CODE = 25
+APK_VERSION = "1.0.26"
+APK_VERSION_CODE = 26
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Обновление 1.0.25: загрузка APK больше не срывается на середине файла. "
-             "Если соединение обрывается (было «Software caused connection abort»), "
-             "загрузка продолжается с места обрыва, а при неудаче берётся запасной адрес. "
-             "Также исправлена ошибка ForegroundServiceDidNotStartInTimeException: на "
-             "Android 12 и новее система убивала сервис VPN, если он не успел поднять "
-             "foreground-уведомление за 5 секунд — приложение показывало «Отключено» и "
-             "ошибку в диагностике. Теперь уведомление поднимается сразу при старте сервиса, "
-             "до обработки любого запроса, включая остановку. Туннель больше не отваливается "
-             "сам по себе, переподключать вручную не нужно.")
+APK_NOTES = ("Обновление 1.0.26: профиль больше не показывает устаревшие данные. "
+             "При возврате в приложение тариф, дата окончания и число дней "
+             "обновляются с сервера, поэтому бессрочный доступ отображается как "
+             "бессрочный, а не как пробный с нулём дней. Успешное подключение "
+             "стирает прежнюю ошибку из диагностики, и сообщение об отозванном "
+             "разрешении больше не висит вечно. Сервер отдаёт APK частями по Range "
+             "при любом запросе, поэтому докачка не срывается на середине файла.")
 
 
 def app_link(device_tok: str = "") -> str:
@@ -1145,7 +1143,15 @@ async def health(request):
 
 
 def plan_of(uid):
-    """Текущий тариф: последняя оплата, иначе пробный."""
+    """Текущий тариф: последняя оплата, иначе бессрочный, иначе пробный."""
+    # Бессрочный доступ (sub_until далеко за годом) - это не пробный:
+    # клиент показывает тариф в профиле, и там не должно быть слова trial.
+    try:
+        u = get_user(uid)
+        if u.get("sub_until", 0) > int(time.time()) + 365 * 86400:
+            return "permanent"
+    except Exception:
+        pass
     with db() as c:
         r = c.execute("SELECT plan FROM payments WHERE uid=? AND status='paid' ORDER BY id DESC LIMIT 1", (uid,)).fetchone()
         if r and r["plan"]:
