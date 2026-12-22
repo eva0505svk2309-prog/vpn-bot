@@ -2711,7 +2711,7 @@ async def _serve_apk(request, url, filename):
         if start >= size:
             start = 0
     end_limit = size - 1
-    if m and m.group(2):
+    if m and m.group(1) and m.group(2):
         e_ = int(m.group(2))
         if e_ < size:
             end_limit = e_
