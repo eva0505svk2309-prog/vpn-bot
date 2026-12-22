@@ -2665,22 +2665,35 @@ async def apk_proxy(request):
     Теперь файл тянет сервер (он ходит в GitHub без клиентского туннеля), а клиент
     забирает APK с нашего домена — конфликта с VPN больше нет.
     """
-    async def _stream():
-        try:
-            async with aiohttp_session.ClientSession() as sess:
-                async with sess.get(APK_URL, allow_redirects=True,
-                                   timeout=aiohttp_session.ClientTimeout(total=300)) as r:
-                    if r.status != 200:
-                        return
-                    async for chunk in r.content.iter_chunked(65536):
-                        yield chunk
-        except Exception as e:
-            logging.warning("APK proxy err: %s", e)
-    return web.StreamResponse(status=200, headers={
+    resp = web.StreamResponse(status=200, headers={
         "Content-Type": "application/vnd.android.package-archive",
         "Content-Disposition": 'attachment; filename="zashishchenny-dostup-%s.apk"' % APK_VERSION,
         "Cache-Control": "no-store",
     })
+    await resp.prepare(request)
+    sent = 0
+    try:
+        async with aiohttp_session.ClientSession() as sess:
+            async with sess.get(APK_URL, allow_redirects=True,
+                               timeout=aiohttp_session.ClientTimeout(total=300)) as r:
+                if r.status != 200:
+                    await resp.write_eof()
+                    return resp
+                async for chunk in r.content.iter_chunked(65536):
+                    if not chunk:
+                        continue
+                    await resp.write(chunk)
+                    sent += len(chunk)
+    except Exception as e:
+        logging.warning("APK proxy err: %s (sent %s)", e, sent)
+        try:
+            await resp.write_eof()
+        except Exception:
+            pass
+        return resp
+    logging.info("APK proxy: отдано %s байт", sent)
+    await resp.write_eof()
+    return resp
 
 
 def app_version_api(request):
