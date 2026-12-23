@@ -36,18 +36,17 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.27"
-APK_VERSION_CODE = 27
+APK_VERSION = "1.0.28"
+APK_VERSION_CODE = 28
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Обновление 1.0.27: клиент больше не зависает без трафика. "
-             "В перебор маршрутов попадают только vless/reality-маршруты, которые "
-             "умеет лёгкое ядро приложения: раньше в ротацию отдавался XHTTP-маршрут, "
-             "клиент пытался поднять его как reality и зависал. Сервер отдаёт клиенту "
-             "только рабочие reality-маршруты, а если выбран маршрут другого типа — "
-             "берёт лучший доступный. Проверка живости ноды больше не стучится по "
-             "адресу неподдерживаемого транспорта.")
+APK_NOTES = ("Обновление 1.0.28: сервис VPN больше не падает с "
+             "ForegroundServiceDidNotStartInTimeException — foreground-уведомление "
+             "поднимается сразу при создании сервиса, с нужным типом для Android 14. "
+             "В перебор маршрутов по-прежнему идут только vless/reality-маршруты, "
+             "которые умеет лёгкое ядро приложения, а проверка живости ноды не "
+             "стучится по адресу неподдерживаемого транспорта.")
 
 
 def app_link(device_tok: str = "") -> str:
