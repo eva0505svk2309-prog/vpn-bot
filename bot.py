@@ -36,17 +36,17 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.30"
-APK_VERSION_CODE = 30
+APK_VERSION = "1.0.31"
+APK_VERSION_CODE = 31
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Обновление 1.0.30: исправлен ForegroundServiceDidNotStartInTimeException — "
-             "канал уведомлений теперь создаётся ДО вызова startForeground(), иначе "
-             "Android считал сервис не-foreground и убивал его. Плюс прежние фиксы: "
-             "клиент принимает сетевой транспорт tcp, в перебор маршрутов идут только "
-             "vless/reality-маршруты, которые умеет лёгкое ядро приложения.")
-
+APK_NOTES = ("Обновление 1.0.31: клиент больше не падает с ForegroundServiceDidNotStartInTimeException — "
+             "foreground-уведомление поднимается несколькими способами подряд, и в диагностику "
+             "пишется, какой сработал. Приложение ходит на мобильный домен vpn.domstareishin.ru "
+             "(запасной — railway), поэтому профиль показывает реальный тариф, а не «trial». "
+             "Амстердам подключается первым, а серверы можно выбирать галочками — можно отметить "
+             "несколько, и клиент переберёт их по порядку.")
 
 def app_link(device_tok: str = "") -> str:
     """Deep-link на наш Android-клиент: открывает приложение и привязывает устройство."""
