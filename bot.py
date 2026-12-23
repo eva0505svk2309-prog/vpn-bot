@@ -36,18 +36,16 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.29"
-APK_VERSION_CODE = 29
+APK_VERSION = "1.0.30"
+APK_VERSION_CODE = 30
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Обновление 1.0.29: клиент принимает сетевой транспорт tcp — сервер "
-             "больше не отдаёт raw, а лёгкое ядро приложения знает только tcp, из-за "
-             "чего Reality-маршрут ронял туннель сразу после подключения. "
-             "Плюс прежний фикс: foreground-уведомление поднимается сразу при "
-             "создании сервиса, с нужным типом для Android 14. "
-             "В перебор маршрутов по-прежнему идут только vless/reality-маршруты, "
-             "которые умеет лёгкое ядро приложения.")
+APK_NOTES = ("Обновление 1.0.30: исправлен ForegroundServiceDidNotStartInTimeException — "
+             "канал уведомлений теперь создаётся ДО вызова startForeground(), иначе "
+             "Android считал сервис не-foreground и убивал его. Плюс прежние фиксы: "
+             "клиент принимает сетевой транспорт tcp, в перебор маршрутов идут только "
+             "vless/reality-маршруты, которые умеет лёгкое ядро приложения.")
 
 
 def app_link(device_tok: str = "") -> str:
