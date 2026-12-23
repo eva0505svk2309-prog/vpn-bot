@@ -1233,11 +1233,17 @@ def _client_outbounds(nodes, uuid_):
                 "settings": {"vnext": [{
                     "address": host,
                     "port": port,
-                    "users": [{"id": uuid_, "encryption": "none",
-                               "flow": "xtls-rprx-vision"}],
+                    # flow НЕ выставляем: лёгкое ядро клиента
+                    # (AndroidLibXrayLite) flow не поддерживает, и сервер
+                    # с flow отклоняет рукопожатие — туннель поднимается
+                    # и сразу отваливается.
+                    "users": [{"id": uuid_, "encryption": "none"}],
                 }]},
                 "streamSettings": {
-                    "network": "raw",
+                    # В новом Xray транспорт называется "raw", но ядро клиента
+                    # знает только "tcp" (json:"tcp" в libgojni.so, json:"raw"
+                    # отсутствует) — с "raw" клиент роняет туннель.
+                    "network": "tcp",
                     "security": "reality",
                     "realitySettings": {
                         "serverName": n.get("sni", ""),
