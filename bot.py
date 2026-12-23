@@ -36,18 +36,18 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.26"
-APK_VERSION_CODE = 26
+APK_VERSION = "1.0.27"
+APK_VERSION_CODE = 27
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Обновление 1.0.26: профиль больше не показывает устаревшие данные. "
-             "При возврате в приложение тариф, дата окончания и число дней "
-             "обновляются с сервера, поэтому бессрочный доступ отображается как "
-             "бессрочный, а не как пробный с нулём дней. Успешное подключение "
-             "стирает прежнюю ошибку из диагностики, и сообщение об отозванном "
-             "разрешении больше не висит вечно. Сервер отдаёт APK частями по Range "
-             "при любом запросе, поэтому докачка не срывается на середине файла.")
+APK_NOTES = ("Обновление 1.0.27: клиент больше не зависает без трафика. "
+             "В перебор маршрутов попадают только vless/reality-маршруты, которые "
+             "умеет лёгкое ядро приложения: раньше в ротацию отдавался XHTTP-маршрут, "
+             "клиент пытался поднять его как reality и зависал. Сервер отдаёт клиенту "
+             "только рабочие reality-маршруты, а если выбран маршрут другого типа — "
+             "берёт лучший доступный. Проверка живости ноды больше не стучится по "
+             "адресу неподдерживаемого транспорта.")
 
 
 def app_link(device_tok: str = "") -> str:
@@ -1286,14 +1286,23 @@ def build_xray_config(uid, uuid_, route=None):
     конфиг всегда содержит ОДИН маршрут, а переключение делает клиент:
     он перебирает маршруты по списку routes и берёт тот, который заработал.
     """
+    # Клиент умеет только vless/reality: в лёгком ядре (AndroidLibXrayLite)
+    # нет транспорта xhttp, поэтому такой маршрут клиент не поднимет и
+    # зависнет без трафика. Раньше xhttp попадал в общий список ротации,
+    # и клиент упирался в него при переборе. Отдаём клиенту только
+    # reality-маршруты; xhttp и mtproto остаются в подписке для внешних клиентов.
     nodes = [n for n in ordered_nodes(uid)
-             if n.get("type") in ("reality", "xhttp")]
+             if n.get("type") == "reality" and n.get("pbk")]
     if not nodes:
         return None, None, []
     routes = [str(n.get("name")) for n in nodes]
     chosen = None
     if route:
         chosen = next((n for n in nodes if str(n.get("name")) == route), None)
+        if chosen is None and route:
+            # Маршрут серверу известен, но клиент его не поддерживает
+            # (xhttp/mtproto) — молча берём рабочий reality, а не ошибку.
+            log.info("client route %s unsupported for app client, fallback", route)
     if chosen is None:
         chosen = best_reality_node(uid) or nodes[0]
     outs = _client_outbounds([chosen], uuid_)
