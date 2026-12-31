@@ -75,6 +75,10 @@ SUPPORT_USER = os.getenv("SUPPORT_USER", "")
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")
 MAP_PATH = os.getenv("XRAY_MAP_PATH", "xray_clients.json")
 TRIAL_HOURS = int(os.getenv("TRIAL_HOURS", "24"))
+# Мягкий режим после триала: доступ не обрывается, в приложении показывается реклама.
+ADS_ENABLED = os.getenv("ADS_ENABLED", "1") == "1"
+AD_FREE_DAYS = int(os.getenv("AD_FREE_DAYS", "4"))
+GRACE_DAYS = int(os.getenv("GRACE_DAYS", "30"))
 TRIAL_GB = float(os.getenv("TRIAL_GB", "2"))
 # Прайс выровнен по рынку РФ (медиана 250-350 ₽/мес, ноябрь 2026).
 # Длинные сроки дешевле месячного — так ведут себя все конкуренты.
@@ -129,10 +133,12 @@ def init_db():
             uid INTEGER PRIMARY KEY, uuid TEXT, sub_until INTEGER DEFAULT 0,
             trial_until INTEGER DEFAULT 0, trial_used INTEGER DEFAULT 0,
             ref TEXT, invited INTEGER DEFAULT 0, created INTEGER,
-            refunded INTEGER DEFAULT 0, node_pref TEXT DEFAULT '', provisioned INTEGER DEFAULT 0)""")
+            refunded INTEGER DEFAULT 0, node_pref TEXT DEFAULT '', provisioned INTEGER DEFAULT 0,
+            grace_until INTEGER DEFAULT 0)""")
         # миграция: добавить новые колонки в существующую таблицу
         cols = {r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()}
-        for name, decl in (("node_pref", "TEXT DEFAULT ''"), ("provisioned", "INTEGER DEFAULT 0")):
+        for name, decl in (("node_pref", "TEXT DEFAULT ''"), ("provisioned", "INTEGER DEFAULT 0"),
+                           ("grace_until", "INTEGER DEFAULT 0")):
             if name not in cols:
                 try:
                     c.execute(f"ALTER TABLE users ADD COLUMN {name} {decl}")
@@ -259,7 +265,15 @@ def state_of(u):
     now = int(time.time())
     if u.get("sub_until", 0) > now: return "active", u["sub_until"]
     if u.get("trial_until", 0) > now: return "trial", u["trial_until"]
+    # Мягкий режим: доступ продолжается, но в приложении показывается реклама.
+    if u.get("grace_until", 0) > now: return "grace", u["grace_until"]
     return "none", 0
+
+
+def ads_for(u, st):
+    """Показывать ли рекламу: да в мягком режиме, нет в первые дни и у оплативших."""
+    if not ADS_ENABLED: return False
+    return st == "grace"
 
 def grant_days(uid, days):
     u = get_user(uid)
@@ -2618,6 +2632,8 @@ async def client_config_api(request):
         return web.json_response({"ok": False, "error": "no route"}, status=503)
     return web.json_response({"ok": True, "config": cfg, "server": server, "routes": routes,
                               "routes_info": routes_info(),
+                              "ads": ads_for(u, st), "state": st,
+                              "ad_free_days": AD_FREE_DAYS,
                               "until": until, "uid": uid,
                               "days": max(0, (until - int(time.time())) // 86400),
                               "plan": plan_of(uid),
@@ -2899,6 +2915,27 @@ async def cleanup_once():
                     log.info("orphan client removed uuid=%s", uuid_)
     except Exception as e:
         log.warning("orphan sweep failed: %s", e)
+    # Мягкий режим: истёк триал, подписки нет — доступ не рвём, а продлеваем
+    # в grace-период, где в приложении показывается реклама.
+    if ADS_ENABLED and GRACE_DAYS > 0:
+        with db() as c:
+            cand = c.execute(
+                "SELECT uid, uuid, trial_until FROM users WHERE uuid!='' AND provisioned=1 "
+                "AND (sub_until<=0 OR sub_until<?) AND trial_until<=? AND grace_until<=? "
+                "AND trial_until > ?",
+                (now, now, now, now - GRACE_DAYS * 86400)).fetchall()
+        for r in cand:
+            until = now + GRACE_DAYS * 86400
+            set_user(r["uid"], grace_until=until)
+            log.info("grace granted uid=%s until=%s", r["uid"], until)
+        if cand:
+            with db() as c:
+                rows = c.execute(
+                    "SELECT uid, uuid FROM users WHERE uuid!='' AND provisioned=1 "
+                    "AND (sub_until<=0 OR sub_until<?) AND (trial_until<=0 OR trial_until<?) "
+                    "AND grace_until<=?",
+                    (now, now, now)).fetchall()
+
     for r in rows:
         ok = await xray_admin.del_client(r["uuid"])
         if ok:
@@ -2940,7 +2977,7 @@ async def cleanup_loop():
         except Exception as e:
             CLEANUP_STATE["last_error"] = str(e)[:200]
             log.warning("cleanup error: %s", e)
-        await asyncio.sleep(3600)
+        await asyncio.sleep(900)
 
 
 # ---------------- Живой failover маршрутов ----------------
