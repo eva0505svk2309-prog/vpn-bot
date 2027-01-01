@@ -2489,7 +2489,7 @@ async def client_bootstrap_api(request):
     return web.json_response({"ok": True, "bootstrap": True, "config": cfg, "server": server,
                               "routes": routes,
                               "until": until, "uid": uid, "days": free_days, "plan": "Первичный доступ",
-                              "state": st, "ads": ads_for(u, st),
+                              "state": st, "ads": ads_for(u, st), "ad_free_days": AD_FREE_DAYS,
                               "ping": route_ping(server), "device": token, "uuid": u["uuid"]},
                              headers={"Cache-Control": "no-store"})
 
