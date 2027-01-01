@@ -36,17 +36,12 @@ SUB_HOST = os.getenv("SUB_HOST", "vpn.example.com")
 CHANNEL_URL = os.getenv("CHANNEL_URL", "https://t.me/zashishchenny_dostup_official")
 
 # Постоянная ссылка на наш Android-клиент (последняя опубликованная версия).
-APK_VERSION = "1.0.32"
-APK_VERSION_CODE = 32
+APK_VERSION = "1.0.33"
+APK_VERSION_CODE = 33
 # Единый клиент (com.zdostup.app): апдейтер + выбор сервера + обход для приложений.
 APK_URL = ("https://github.com/eva0505svk2309-prog/zdostup-app/releases/download/"
            f"v{APK_VERSION}/zashishchenny-dostup-{APK_VERSION}.apk")
-APK_NOTES = ("Обновление 1.0.31: клиент больше не падает с ForegroundServiceDidNotStartInTimeException — "
-             "foreground-уведомление поднимается несколькими способами подряд, и в диагностику "
-             "пишется, какой сработал. Приложение ходит на мобильный домен vpn.domstareishin.ru "
-             "(запасной — railway), поэтому профиль показывает реальный тариф, а не «trial». "
-             "Амстердам подключается первым, а серверы можно выбирать галочками — можно отметить "
-             "несколько, и клиент переберёт их по порядку.")
+APK_NOTES = ("Обновление 1.0.33: в приложении появилась карточка «Доступ» - видно, сколько дней осталось бесплатно и когда включается реклама. После пробного периода соединение не обрывается: доступ продолжается, в приложении показывается реклама, оплата её убирает. Амстердам подключается первым, серверы можно выбирать галочками.")
 
 def app_link(device_tok: str = "") -> str:
     """Deep-link на наш Android-клиент: открывает приложение и привязывает устройство."""
@@ -2490,9 +2485,11 @@ async def client_bootstrap_api(request):
     if not cfg:
         return web.json_response({"ok": False, "error": "no route"}, status=503)
     st, until = state_of(u)
+    free_days = max(0, (until - now) // 86400)
     return web.json_response({"ok": True, "bootstrap": True, "config": cfg, "server": server,
                               "routes": routes,
-                              "until": until, "uid": uid, "days": 0, "plan": "Первичный доступ",
+                              "until": until, "uid": uid, "days": free_days, "plan": "Первичный доступ",
+                              "state": st, "ads": ads_for(u, st),
                               "ping": route_ping(server), "device": token, "uuid": u["uuid"]},
                              headers={"Cache-Control": "no-store"})
 
